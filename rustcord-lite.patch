@@ -1,0 +1,1010 @@
+diff --git a/apps/rustcord/build.rs b/apps/rustcord/build.rs
+index 81fee9d..753fcfe 100644
+--- a/apps/rustcord/build.rs
++++ b/apps/rustcord/build.rs
+@@ -51,7 +51,7 @@ fn main() {
+     // fonts/dns/dns<font_id>-<Name>.ttf|otf: a table of (font id, bytes).
+     println!("cargo:rerun-if-changed=fonts/dns");
+     let manifest = std::env::var("CARGO_MANIFEST_DIR").unwrap_or_default();
+-    let dns = std::path::Path::new(&manifest).join("fonts").join("dns");
++    let dns = std::path::Path::new(&manifest).join("fonts").join("dns-removidas");
+     let mut rows = Vec::new();
+     if let Ok(entries) = std::fs::read_dir(&dns) {
+         let mut files: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+diff --git a/apps/rustcord/src/app.rs b/apps/rustcord/src/app.rs
+index 34fcf19..1e23622 100644
+--- a/apps/rustcord/src/app.rs
++++ b/apps/rustcord/src/app.rs
+@@ -789,6 +789,12 @@ pub fn now_ms() -> u64 {
+ impl RustCord {
+     pub fn new(cc: &eframe::CreationContext, demo: bool, backend: Backend, launch: Launch) -> Self {
+         crate::diagnostics::trim_after_graphics_setup();
++        // lite: devolve a RAM sem uso ao Windows a cada 5 segundos.
++        std::thread::spawn(|| loop {
++            std::thread::sleep(std::time::Duration::from_secs(5));
++            crate::diagnostics::release_unused_memory();
++            crate::diagnostics::trim_working_set();
++        });
+         backend.attach(cc.egui_ctx.clone());
+         egui_extras::install_image_loaders(&cc.egui_ctx);
+         crate::net_images::NetImages::install(&cc.egui_ctx);
+diff --git a/apps/rustcord/src/features.rs b/apps/rustcord/src/features.rs
+index d77f7db..c2fb0a3 100644
+--- a/apps/rustcord/src/features.rs
++++ b/apps/rustcord/src/features.rs
+@@ -977,7 +977,8 @@ pub fn own_zoom_keys(ctx: &egui::Context) {
+ pub fn apply_prefs(prefs: &LocalPrefs) {
+     use std::sync::atomic::Ordering::Relaxed;
+     let reduced = if prefs.reduced_motion_sync { !crate::tray::system_animations() } else { prefs.reduced_motion };
+-    crate::ui::REDUCED_MOTION.store(reduced, Relaxed);
++    let _ = reduced;
++    crate::ui::REDUCED_MOTION.store(true, Relaxed); // lite: sem animações
+     crate::ui::motion::ENABLED.store(prefs.open_animations, Relaxed);
+     crate::ui::CHAT_TEXT.store(prefs.chat_font_size.clamp(12.0, 24.0).to_bits(), Relaxed);
+     crate::ui::GROUP_SPACING.store(prefs.group_spacing.clamp(0.0, 24.0).to_bits(), Relaxed);
+diff --git a/apps/rustcord/src/ui/brand_icons.rs b/apps/rustcord/src/ui/brand_icons.rs
+index 6e75fe0..905cb6d 100644
+--- a/apps/rustcord/src/ui/brand_icons.rs
++++ b/apps/rustcord/src/ui/brand_icons.rs
+@@ -52,9 +52,8 @@ fn coloured(key: &str, svg: &[u8], rgb: u32) -> Arc<[u8]> {
+ 
+ /// The logo for a connection type, in its brand colour.
+ pub fn connection(kind: &str) -> Option<egui::ImageSource<'static>> {
+-    let (_, svg, rgb) = ICONS.iter().find(|(k, _, _)| *k == kind)?;
+-    let bytes = coloured(kind, svg, *rgb);
+-    Some(egui::ImageSource::Bytes { uri: format!("bytes://conn-{kind}.svg").into(), bytes: Bytes::Shared(bytes) })
++    let _ = kind;
++    None
+ }
+ 
+ /// Discord's own logos for a profile's Connections (each platform's
+@@ -94,8 +93,8 @@ const TILES: &[(&str, &[u8])] = &[
+ /// Discord's logo for a connection in a profile (or a Steam game's icon:
+ /// "dota2", "tf2").
+ pub fn tile(kind: &str) -> Option<egui::ImageSource<'static>> {
+-    let (_, png) = TILES.iter().find(|(k, _)| *k == kind)?;
+-    Some(egui::ImageSource::Bytes { uri: format!("bytes://conn-tile-{kind}.png").into(), bytes: Bytes::Static(png) })
++    let _ = kind;
++    None
+ }
+ 
+ /// Discord's LinkExternalSmallIcon (the ↗ after a connection's name), white:
+diff --git a/apps/rustcord/src/ui/chat.rs b/apps/rustcord/src/ui/chat.rs
+index cce836f..9b8a77a 100644
+--- a/apps/rustcord/src/ui/chat.rs
++++ b/apps/rustcord/src/ui/chat.rs
+@@ -1290,12 +1290,6 @@ impl RustCord {
+         if self.current_guild.is_none() && (self.friends_open || self.current_channel.is_none()) {
+             if self.requests_open {
+                 self.message_requests_ui(ui);
+-            } else if let Some(page) = self.store_page {
+-                match page {
+-                    crate::features::StorePage::Nitro => self.nitro_ui(ui),
+-                    crate::features::StorePage::Shop => self.shop_ui(ui),
+-                    crate::features::StorePage::Quests => self.quests_ui(ui),
+-                }
+             } else {
+                 self.friends_ui(ui);
+             }
+diff --git a/apps/rustcord/src/ui/friends.rs b/apps/rustcord/src/ui/friends.rs
+index f55f7a9..d2084e6 100644
+--- a/apps/rustcord/src/ui/friends.rs
++++ b/apps/rustcord/src/ui/friends.rs
+@@ -282,246 +282,9 @@ impl RustCord {
+ 
+     pub fn friends_ui(&mut self, ui: &mut Ui) {
+         let t = self.theme.clone();
+-        let pending = self.pending_friend_badge() as usize;
+-        match self.api_take(SUGGESTIONS_TAG) {
+-            Some(Ok(list)) => self.store.load_friend_suggestions(&list),
+-            Some(Err(e)) => {
+-                log::warn!("friends: suggestions didn't load: {e}");
+-                self.store.friend_suggestions.clear();
+-                self.store.friend_suggestion_count = 0;
+-            }
+-            None => {}
+-        }
+-        if let Some(Err(_)) = self.api_take(IGNORE_SUGGESTION_TAG) {
+-            self.toast(crate::i18n::tr("Something went wrong. Try again."), true);
+-        }
+-        // Discord's Pending tab is there only while you have requests, sent or received.
+-        let any_requests = self.store.relationships.values().any(|r| r.kind == 3 || r.kind == 4);
+-        if !any_requests && self.friends_tab == FriendsTab::Pending {
+-            self.friends_tab = FriendsTab::Online;
+-        }
+-        // And Suggestions while Discord has some.
+-        let suggestions = self.store.friend_suggestion_count;
+-        if suggestions == 0 && self.friends_tab == FriendsTab::Suggestions {
+-            self.friends_tab = FriendsTab::Online;
+-        }
+-        let mut action = None;
+-        TopBottomPanel::top("friends_header")
+-            .exact_height(48.0)
+-            .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin::symmetric(16.0, 0.0)))
+-            .show_inside(ui, |ui| {
+-                let full = ui.max_rect().expand2(vec2(16.0, 0.0));
+-                ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0_f32, t.border_subtle));
+-                ui.horizontal_centered(|ui| {
+-                    ui.spacing_mut().item_spacing.x = 8.0;
+-                    ui.label(RichText::new(icon::FRIENDS).font(icon_font(20.0)).color(t.text_muted));
+-                    ui.label(RichText::new(crate::i18n::tr("Friends")).font(bold_font(16.0)).color(t.header_primary));
+-                    let (dot, _) = ui.allocate_exact_size(vec2(12.0, 32.0), Sense::hover());
+-                    ui.painter().circle_filled(dot.center(), 2.0, t.interactive_muted);
+-                    ui.spacing_mut().item_spacing.x = 16.0;
+-                    for (tab, label, badge) in [(FriendsTab::Online, "Online", 0), (FriendsTab::All, "All", 0), (FriendsTab::Pending, "Pending", pending), (FriendsTab::Suggestions, "Suggestions", suggestions)] {
+-                        if tab == FriendsTab::Pending && !any_requests || tab == FriendsTab::Suggestions && suggestions == 0 {
+-                            continue;
+-                        }
+-                        let kind = if self.friends_tab == tab { Pill::Selected } else { Pill::Normal };
+-                        if pill(ui, &t, label, kind, badge).clicked() {
+-                            action = Some(FriendAction::Tab(tab));
+-                        }
+-                    }
+-                    let kind = if self.friends_tab == FriendsTab::AddFriend { Pill::BrandSelected } else { Pill::Brand };
+-                    if pill(ui, &t, crate::i18n::tr("Add Friend"), kind, 0).clicked() {
+-                        action = Some(FriendAction::Tab(FriendsTab::AddFriend));
+-                    }
+-                });
+-            });
+-
+-        if ui.available_width() >= ACTIVE_NOW_MIN {
+-            SidePanel::right("active_now")
+-                .exact_width(active_now_width(ui.available_width()))
+-                .resizable(false)
+-                .show_separator_line(false)
+-                .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 17.0, right: 16.0, top: 14.0, bottom: 0.0 }))
+-                .show_inside(ui, |ui| {
+-                    let full = ui.max_rect();
+-                    ui.painter().vline(full.left() - 17.0, ui.clip_rect().y_range(), Stroke::new(1.0_f32, t.border_subtle));
+-                    if let Some(a) = self.active_now_ui(ui, &t) {
+-                        action = Some(a);
+-                    }
+-                });
+-        }
+-
+-        if self.friends_tab == FriendsTab::AddFriend {
+-            self.add_friend_ui(ui);
+-            self.apply_friend_action(action);
+-            return;
+-        }
+-
+-        let tab = self.friends_tab;
+-        let query = self.friends_search.trim().to_lowercase();
+-        let suggested = (tab == FriendsTab::Suggestions).then(|| {
+-            // (Someone you've since sent a request to, or who's now a friend, isn't one.)
+-            self.store
+-                .friend_suggestions
+-                .values()
+-                .filter(|s| !self.store.relationships.contains_key(&s.user.id))
+-                .map(|s| Row { id: s.user.id, kind: SUGGESTION, name: s.user.display_name().to_string(), user: s.user.clone() })
+-                .collect::<Vec<Row>>()
++        ui.centered_and_justified(|ui| {
++            ui.label(egui::RichText::new("Escolha uma conversa na lista ao lado.").color(t.text_muted));
+         });
+-        let mut rows: Vec<Row> = self
+-            .store
+-            .relationships
+-            .values()
+-            .filter(|r| match tab {
+-                FriendsTab::Online => r.kind == 1 && self.store.status_of(r.id) != "offline",
+-                FriendsTab::All => r.kind == 1,
+-                FriendsTab::Pending => r.kind == 3 || r.kind == 4,
+-                FriendsTab::Suggestions => false,
+-                FriendsTab::Blocked | FriendsTab::AddFriend => r.kind == 2,
+-            })
+-            .map(|r| {
+-                let user = self.store.users.get(&r.id).cloned().or_else(|| r.user.clone()).unwrap_or_default();
+-                Row { id: r.id, kind: r.kind, name: self.friend_name(r.id), user }
+-            })
+-            .chain(suggested.into_iter().flatten())
+-            .filter(|r| query.is_empty() || r.name.to_lowercase().contains(&query) || r.user.username.to_lowercase().contains(&query))
+-            .collect();
+-        // Received before sent, then by name.
+-        rows.sort_by_cached_key(|r| (r.kind == 4, r.name.to_lowercase()));
+-        // Dev aid: RUSTCORD_DUMP_FRIENDS=1 logs each row's text once (for
+-        // comparing with the web client).
+-        static DUMPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+-        if crate::diagnostics::dev_var_os("RUSTCORD_DUMP_FRIENDS").is_some() && !rows.is_empty() && ui.ctx().input(|i| i.time) > 6.0 && !DUMPED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+-            for r in &rows {
+-                let status = self.store.status_of(r.id).to_string();
+-                let sub = match self.row_sub(r.id, &status) {
+-                    RowSub::Game(_, s, more) => format!("{s}{}", if more > 0 { format!(" +{more}") } else { String::new() }),
+-                    RowSub::Voice => crate::i18n::tr("In voice").into(),
+-                    RowSub::Custom(e, s) => format!("{}{s}", if e.is_some() { "[emoji] " } else { "" }),
+-                    RowSub::Text(s) => s,
+-                };
+-                log::info!("friend row: {} | {sub}", r.name);
+-            }
+-        }
+-
+-        let notice = self.blocked_notice && tab != FriendsTab::Blocked;
+-        CentralPanel::default()
+-            .frame(Frame::none().fill(t.page(t.bg_primary)).inner_margin(Margin { left: 14.0, right: 16.0, top: 16.0, bottom: 0.0 }))
+-            .show_inside(ui, |ui| {
+-                ui.spacing_mut().item_spacing.y = 0.0;
+-                if notice {
+-                    if let Some(a) = blocked_notice_ui(ui, &t) {
+-                        action = Some(a);
+-                    }
+-                    ui.add_space(20.0);
+-                }
+-                // Search field.
+-                ui.horizontal(|ui| {
+-                    ui.add_space(10.0);
+-                    let w = ui.available_width();
+-                    Frame::none()
+-                        .fill(Color32::from_black_alpha(31))
+-                        .stroke(Stroke::new(1.0_f32, overlay(0.2)))
+-                        .rounding(8.0)
+-                        .inner_margin(Margin { left: 12.0, right: 12.0, top: 0.0, bottom: 0.0 })
+-                        .show(ui, |ui| {
+-                            ui.set_width(w - 26.0);
+-                            // 40px with the 1px border, like Discord's.
+-                            ui.set_height(38.0);
+-                            ui.horizontal_centered(|ui| {
+-                                ui.spacing_mut().item_spacing.x = 8.0;
+-                                ui.label(RichText::new(icon::SEARCH).font(icon_font(16.0)).color(t.text_muted));
+-                                let field = egui::TextEdit::singleline(&mut self.friends_search)
+-                                    .id(egui::Id::new("friends_search_edit"))
+-                                    .frame(false)
+-                                    .margin(Margin::symmetric(2.0, 2.0))
+-                                    .hint_text(RichText::new(crate::i18n::tr("Search")).color(t.text_muted))
+-                                    .font(FontId::proportional(16.0))
+-                                    .desired_width(ui.available_width() - 24.0);
+-                                ui.add(field);
+-                                if !self.friends_search.is_empty() {
+-                                    let (r, b) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::click());
+-                                    let b = b.on_hover_cursor(egui::CursorIcon::PointingHand);
+-                                    ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::CLOSE, icon_font(12.0), if b.hovered() { t.header_primary } else { t.text_muted });
+-                                    if b.clicked() {
+-                                        self.friends_search.clear();
+-                                    }
+-                                }
+-                            });
+-                        });
+-                });
+-                ui.add_space(8.0);
+-
+-                let received = rows.iter().filter(|r| r.kind == 3).count();
+-                let title = |n: usize| match tab {
+-                    FriendsTab::Online => crate::i18n::trf("Online — {n}", &[("n", &n)]),
+-                    FriendsTab::All => crate::i18n::trf("All friends — {n}", &[("n", &n)]),
+-                    FriendsTab::Pending => crate::i18n::trf("Received — {n}", &[("n", &n)]),
+-                    FriendsTab::Suggestions => crate::i18n::trf("Friend Suggestions — {count}", &[("count", &n)]),
+-                    _ => crate::i18n::trf("Blocked — {n}", &[("n", &n)]),
+-                };
+-                let section = |ui: &mut Ui, text: String| {
+-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+-                    ui.painter().text(pos2(r.left() + 10.0, r.top() + 25.0), Align2::LEFT_CENTER, text, FontId::proportional(14.0), t.text_normal);
+-                };
+-                if rows.is_empty() {
+-                    ui.add_space(60.0);
+-                    ui.vertical_centered(|ui| {
+-                        let msg = match tab {
+-                            _ if !query.is_empty() => crate::i18n::tr("Wumpus looked, but couldn't find anyone with that name."),
+-                            FriendsTab::Online => crate::i18n::tr("No one's around to play with Wumpus."),
+-                            FriendsTab::Pending => crate::i18n::tr("There are no pending friend requests. Here's Wumpus for now."),
+-                            FriendsTab::Suggestions => crate::i18n::tr("There are no pending friend suggestions. Click \u{201c}Add Friend\u{201d} to send friend requests."),
+-                            FriendsTab::Blocked => crate::i18n::tr("You can't unblock the Wumpus."),
+-                            _ => crate::i18n::tr("Wumpus is waiting on friends. You don't have to, though!"),
+-                        };
+-                        ui.label(RichText::new(msg).size(15.0).color(t.text_muted));
+-                    });
+-                    return;
+-                }
+-                let mut clear_all = false;
+-                ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+-                    ui.spacing_mut().item_spacing.y = 0.0;
+-                    if tab == FriendsTab::Pending && received > 0 || tab != FriendsTab::Pending {
+-                        section(ui, title(if tab == FriendsTab::Pending { received } else { rows.len() }));
+-                        // Five or more received: Discord's "Clear all" at the header's end.
+-                        if tab == FriendsTab::Pending && received >= 5 {
+-                            let head = ui.min_rect();
+-                            let g = ui.painter().layout_no_wrap(crate::i18n::tr("Clear all").to_string(), crate::style::medium(14.0), t.text_link);
+-                            let r = Rect::from_min_size(pos2(head.right() - 10.0 - g.size().x, head.top() + 25.0 - g.size().y / 2.0), g.size());
+-                            let resp = ui.interact(r.expand(4.0), egui::Id::new("friends_clear_all"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+-                            if resp.hovered() {
+-                                ui.painter().hline(r.x_range(), r.bottom(), Stroke::new(1.0_f32, t.text_link));
+-                            }
+-                            ui.painter().galley(r.min, g, t.text_link);
+-                            clear_all = resp.clicked();
+-                        }
+-                    }
+-                    // Discord draws a divider above every row, the first one too.
+-                    let mut prev_hovered = false;
+-                    for (i, row) in rows.iter().enumerate() {
+-                        if tab == FriendsTab::Pending && row.kind == 4 && (i == 0 || rows[i - 1].kind != 4) {
+-                            if i > 0 {
+-                                ui.add_space(8.0);
+-                            }
+-                            section(ui, crate::i18n::trf("Sent — {n}", &[("n", &(rows.len() - received))]));
+-                            prev_hovered = false;
+-                        }
+-                        let (a, hovered) = self.friend_row(ui, &t, row, prev_hovered);
+-                        prev_hovered = hovered;
+-                        if a.is_some() {
+-                            action = a;
+-                        }
+-                    }
+-                    ui.add_space(12.0);
+-                });
+-                if clear_all {
+-                    ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("friends_clear_confirm"), true));
+-                }
+-            });
+-
+-        self.apply_friend_action(action);
+-        self.friend_menu_ui(ui.ctx());
+-        self.clear_requests_ui(ui.ctx());
+     }
+ 
+     /// "Clear all": Discord's "Are you sure?", then every incoming friend
+diff --git a/apps/rustcord/src/ui/mod.rs b/apps/rustcord/src/ui/mod.rs
+index 1f5a91a..af2c36e 100644
+--- a/apps/rustcord/src/ui/mod.rs
++++ b/apps/rustcord/src/ui/mod.rs
+@@ -153,7 +153,7 @@ impl RustCord {
+                         (_, Some(StorePage::Nitro)) => (icon::NITRO, "Nitro"),
+                         (_, Some(StorePage::Shop)) => (icon::SHOP, "Shop"),
+                         (_, Some(StorePage::Quests)) => (icon::QUESTS, "Quests"),
+-                        _ => (icon::FRIENDS, "Friends"),
++                        _ => (icon::FRIENDS, "Direct Messages"),
+                     };
+                     Some((Some(format!("glyph:{glyph}")), crate::i18n::tr(title).into()))
+                 }
+@@ -902,7 +902,7 @@ pub fn animating() -> bool {
+ }
+ 
+ /// Settings → Accessibility → Reduced motion: nothing animates.
+-pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++pub static REDUCED_MOTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+ /// Settings → Chat → "Play animated emoji" (Discord's animate_emoji).
+ pub static ANIMATE_EMOJI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+ /// Discord's "Play sticker animations": 0 always, 1 on hover, 2 never.
+diff --git a/apps/rustcord/src/ui/profile_effect.rs b/apps/rustcord/src/ui/profile_effect.rs
+index 4b332ed..26102a7 100644
+--- a/apps/rustcord/src/ui/profile_effect.rs
++++ b/apps/rustcord/src/ui/profile_effect.rs
+@@ -58,10 +58,8 @@ impl RustCord {
+     /// The profile effect `user` wears (in `guild`), asking Discord what it
+     /// is made of the first time.
+     pub(super) fn want_profile_effect(&mut self, user: Id, guild: Option<Id>) -> Option<Id> {
+-        let sku = self.profile_for(user, guild)?.profile_effect()?;
+-        let locale = discord::http::account_locale().unwrap_or_else(|| "en-US".into());
+-        self.api_get_once(&format!("effect:{sku}"), format!("/collectibles-products/{sku}?locale={locale}"));
+-        Some(sku)
++        let _ = (user, guild);
++        None
+     }
+ 
+     /// Draws effect `sku` over `rect`, a profile card: on top of what is in
+@@ -69,71 +67,7 @@ impl RustCord {
+     /// from the next (the effect starts over), `slot` one card from another
+     /// on screen; `hovered` is whether the pointer is on the profile.
+     pub(super) fn paint_profile_effect(&self, ui: &mut Ui, rect: Rect, sku: Id, opening: u64, slot: u8, hovered: bool) {
+-        let Some(Ok(product)) = self.api_results.get(&format!("effect:{sku}")) else { return };
+-        let Some(item) = product["items"].as_array().and_then(|items| items.iter().find(|i| i["effects"].is_array())) else { return };
+-        let mut layers: Vec<&Value> = item["effects"].as_array().map(|l| l.iter().collect()).unwrap_or_default();
+-        layers.sort_by_key(|l| l["zIndex"].as_i64().unwrap_or(0));
+-        let ctx = ui.ctx().clone();
+-        let fade = ctx.animate_bool_with_time(egui::Id::new(("profile_effect_hover", slot)), hovered, HOVER_FADE_S);
+-        let tint = Color32::WHITE.gamma_multiply(1.0 - (1.0 - HOVER_OPACITY) * fade);
+-        let mut canvas = ui.new_child(egui::UiBuilder::new().max_rect(rect));
+-        canvas.set_clip_rect(rect.intersect(ui.clip_rect()));
+-        // As wide as the card, as tall as the picture's shape makes it.
+-        let draw = |canvas: &Ui, uri: String, layer: Option<&Value>| {
+-            let size = egui::Image::new(uri.clone()).load_for_size(&ctx, rect.size()).ok().and_then(|p| p.size()).unwrap_or(vec2(450.0, 880.0));
+-            let offset = layer.map_or(vec2(0.0, 0.0), |l| vec2(l["position"]["x"].as_f64().unwrap_or(0.0) as f32, l["position"]["y"].as_f64().unwrap_or(0.0) as f32));
+-            let at = Rect::from_min_size(rect.min + offset, vec2(rect.width(), rect.width() * size.y / size.x.max(1.0)));
+-            egui::Image::new(uri).tint(tint).paint_at(canvas, at);
+-        };
+-
+-        // Discord plays effects in its focused window only.
+-        if !super::animating() {
+-            let reduced = super::REDUCED_MOTION.load(std::sync::atomic::Ordering::Relaxed);
+-            if reduced || item["animationType"].as_u64() == Some(PERSISTENT) {
+-                if let Some(still) = item["reducedMotionSrc"].as_str().filter(|s| !s.is_empty()) {
+-                    draw(&canvas, still.to_string(), None);
+-                }
+-            }
+-            return;
+-        }
+-
+-        // The clock starts once every layer is ready to play.
+-        let now = ctx.input(|i| i.time);
+-        let clock_id = egui::Id::new(("profile_effect_clock", slot));
+-        // Each layer decoded as wide as the card is on screen, not at its own size.
+-        let card_px = rect.width() * ctx.pixels_per_point();
+-        let key = |src: &str| crate::video::effect_key(src, card_px);
+-        // (Asked for past its end: a played-through clip asks for no redraw.
+-        // At 0 it asked for one every 33 ms, so a card whose effect had long
+-        // finished redrew at 30 fps for as long as it stayed open.)
+-        let ready = layers.iter().filter_map(|l| l["src"].as_str()).all(|src| crate::video::frame_at(&ctx, &key(src), u64::MAX, false).is_some());
+-        let clock = ctx.data(|d| d.get_temp::<Clock>(clock_id)).filter(|c| ready && c.0 == sku.0 && c.1 == opening);
+-        let Some((_, _, start)) = clock else {
+-            ctx.data_mut(|d| d.insert_temp::<Clock>(clock_id, (sku.0, opening, now)));
+-            return;
+-        };
+-        let time = (now - start) * 1000.0 - INTRO_DELAY_MS;
+-        let mut wake: Option<f64> = None;
+-        for layer in layers {
+-            let Some(src) = layer["src"].as_str() else { continue };
+-            let num = |key: &str| layer[key].as_f64().unwrap_or(0.0);
+-            match phase(time, num("start"), num("duration"), layer["loop"].as_bool().unwrap_or(false), num("loopDelay")) {
+-                Phase::Showing { at, looping } => {
+-                    if let Some(uri) = crate::video::frame_at(&ctx, &key(src), at as u64, looping) {
+-                        draw(&canvas, uri, Some(layer));
+-                    }
+-                    // (A layer at its last frame asks for nothing: come back when it ends.)
+-                    if !looping {
+-                        wake = Some(wake.map_or(num("duration") - at, |w| w.min(num("duration") - at)));
+-                    }
+-                }
+-                Phase::Hidden(Some(ms)) => wake = Some(wake.map_or(ms, |w| w.min(ms))),
+-                Phase::Hidden(None) => {}
+-            }
+-        }
+-        if let Some(ms) = wake {
+-            ctx.request_repaint_after(std::time::Duration::from_secs_f64((ms.max(0.0) + 1.0) / 1000.0));
+-        }
++        let _ = (ui, rect, sku, opening, slot, hovered);
+     }
+ }
+ 
+diff --git a/apps/rustcord/src/ui/server_settings.rs b/apps/rustcord/src/ui/server_settings.rs
+index 84f65c9..8ae45ce 100644
+--- a/apps/rustcord/src/ui/server_settings.rs
++++ b/apps/rustcord/src/ui/server_settings.rs
+@@ -852,20 +852,7 @@ pub enum ForumSetup {
+ impl RustCord {
+     /// Open Server Settings for `guild`.
+     pub fn open_server_settings(&mut self, guild: Id) {
+-        if !self.store.guilds.contains_key(&guild) {
+-            return;
+-        }
+-        let target = Target::Server(guild);
+-        let page = self.ss_pages(target).first().copied().unwrap_or(Page::Overview);
+-        // Fresh data every time the screen opens.
+-        self.api(&tag_guild(guild), Method::GET, format!("/guilds/{guild}"), None);
+-        roles_page::close_role_menu(&self.ctx);
+-        // (Each role's member list is asked for again too.)
+-        self.api_results.retain(|tag, _| !tag.starts_with("ss:role-members:"));
+-        for tag in [tag_profile(guild), tag_roles(guild), tag_counts(guild), tag_emojis(guild), tag_invites(guild), tag_bans(guild)] {
+-            self.api_take(&tag);
+-        }
+-        self.ss_open(Ss::new(target, page));
++        let _ = guild;
+     }
+ 
+     /// Open Server Settings on its Roles page (its first page if you can't
+@@ -910,18 +897,13 @@ impl RustCord {
+     /// "AUDIT_LOG"…; see `guild_menu::SETTINGS_PAGES`), or its first page
+     /// when you can't open that one.
+     pub fn open_server_settings_at(&mut self, guild: Id, key: &str) {
+-        self.open_server_settings(guild);
+-        let Some(page) = page_for_key(key).filter(|p| self.ss_pages(Target::Server(guild)).contains(p)) else { return };
+-        let ctx = self.ctx.clone();
+-        if let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) {
+-            st.page = page;
+-            ctx.data_mut(|d| d.insert_temp(state_id(), st));
+-        }
++        let _ = (guild, key);
+     }
+ 
+     /// Whether you can open the Server Settings page Discord calls `key`.
+     pub fn server_settings_has(&self, guild: Id, key: &str) -> bool {
+-        page_for_key(key).is_some_and(|p| self.ss_pages(Target::Server(guild)).contains(&p))
++        let _ = (guild, key);
++        false
+     }
+ 
+     /// Open a forum's Channel Settings where a "Get Started" step is done.
+@@ -985,65 +967,7 @@ impl RustCord {
+ 
+     /// Draws whichever settings screen is open (called every frame).
+     pub fn server_settings_ui(&mut self, ctx: &egui::Context) {
+-        let Some(mut st) = ctx.data(|d| d.get_temp::<Ss>(state_id())) else {
+-            if std::mem::take(&mut self.server_settings_shown) {
+-                // Just closed: the audit log's pages (and the people they
+-                // name) go with it; it loads afresh when opened anyway.
+-                self.api_results.retain(|tag, _| !tag.starts_with("ss:audit"));
+-                self.api_pending.retain(|tag| !tag.starts_with("ss:audit"));
+-            }
+-            // Closed with a page's dialog up: drop its Esc guard (see `expression_pages::dialog`).
+-            expression_pages::release_dialog_ctx(ctx);
+-            return;
+-        };
+-        self.server_settings_shown = true;
+-        // Logged out, or the server / channel is gone.
+-        if self.store.me.is_none() || !self.ss_target_alive(st.target) {
+-            ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+-            return;
+-        }
+-        let now = ctx.input(|i| i.time);
+-        self.ss_poll(&mut st);
+-        forum_settings::take_emoji(ctx, &mut st);
+-        let mut acts = Vec::new();
+-        if ctx.input(|i| i.key_pressed(Key::Escape)) && !ctx.memory(|m| m.any_popup_open()) && !roles_page::role_menu_open(ctx) {
+-            if st.modal.is_some() {
+-                st.modal = None;
+-            } else if st.tag_ui.colors_open {
+-                st.tag_ui.colors_open = false;
+-            } else if st.emoji_edit.is_some() {
+-                st.emoji_edit = None;
+-            } else {
+-                acts.push(Act::Close);
+-            }
+-        }
+-        self.ss_prepare(&mut st);
+-        let t = self.theme.clone();
+-        if !st.close {
+-            self.ss_overlay(ctx, &t, &mut st, &mut acts, now);
+-            self.ss_modal(ctx, &t, &mut st, &mut acts);
+-            // The emoji picker a forum's settings opened stays above the tag dialog.
+-            if self.emoji_picker.as_ref().is_some_and(|p| matches!(p.target, crate::features::PickerTarget::Settings { .. })) {
+-                ctx.set_sublayer(egui::LayerId::new(Order::Tooltip, egui::Id::new("ss_modal")), egui::LayerId::new(Order::Tooltip, egui::Id::new("emoji_picker")));
+-            }
+-        }
+-        for a in acts {
+-            self.ss_act(a, &mut st, now);
+-        }
+-        if st.close {
+-            ctx.data_mut(|d| d.remove::<Ss>(state_id()));
+-            return;
+-        }
+-        // The chat composer underneath mustn't keep the keyboard (chat.rs
+-        // doesn't grab it while this is open; drop it if it had it).
+-        let composer = self.current_channel.map(|c| egui::Id::new(("composer", c.0)));
+-        if let Some(c) = composer.filter(|c| ctx.memory(|m| m.has_focus(*c))) {
+-            ctx.memory_mut(|m| m.surrender_focus(c));
+-        }
+-        if now - st.nag_at < 1.0 {
+-            ctx.request_repaint();
+-        }
+-        ctx.data_mut(|d| d.insert_temp(state_id(), st));
++        let _ = ctx;
+     }
+ }
+ 
+diff --git a/apps/rustcord/src/ui/settings.rs b/apps/rustcord/src/ui/settings.rs
+index 5826b3b..a21f6da 100644
+--- a/apps/rustcord/src/ui/settings.rs
++++ b/apps/rustcord/src/ui/settings.rs
+@@ -804,291 +804,67 @@ impl RustCord {
+                 self.apply_account_settings(all, false);
+             }
+         }
+-        // Opening Settings reads them afresh (another app may have changed them).
+-        let opened_id = egui::Id::new("settings_was_open");
+-        let was_open = ctx.data(|d| d.get_temp::<bool>(opened_id).unwrap_or(false));
+-        if was_open != self.settings_open {
+-            ctx.data_mut(|d| d.insert_temp(opened_id, self.settings_open));
+-            if self.settings_open && !self.demo {
+-                self.api("us:proto-get", reqwest::Method::GET, "/users/@me/settings-proto/1", None);
+-            }
+-        }
++        let confirm = egui::Id::new("lite_logout_confirm");
+         if !self.settings_open {
++            ctx.data_mut(|d| d.remove::<bool>(confirm));
+             return;
+         }
+-        self.api_get_once("us:settings", "/users/@me/settings");
+-        self.api_get_once("us:me", "/users/@me");
+-        self.api_get_once("us:connections", "/users/@me/connections");
+-        let t = self.theme.clone();
+-        let screen = ctx.screen_rect();
+-        // (A Connections or Keyboard Shortcuts dialog takes Escape and outside clicks itself.)
+-        // (So do the popups of Settings → Profiles, and the invite window.)
+-        let profile_popup = self.profile_editor.popup_open() || self.tag_picker.is_some() || self.emoji_picker.is_some() || self.custom_status_dialog.is_some() || self.badge_window.is_some();
+-        // (And the soundboard picker Entrance Sounds opens.)
+-        let dialog = super::connections::dialog_open(ctx) || self.shortcuts_open || profile_popup || self.invites.window.is_some() || self.soundboard_open();
+-        let picker = self.soundboard_open();
+-        // An open drop-down or popover takes Escape first, as in Server Settings.
+-        let popup = ctx.memory(|m| m.any_popup_open());
+-        // (Escape in the plugin search shuts its suggestions or clears it first.)
+-        let mut close = !dialog && !popup && !self.plugin_search.takes_escape(ctx) && ctx.input(|i| i.key_pressed(Key::Escape));
+-        // Dimmed app behind.
+-        crate::style::backdrop(ctx, "settings_bg", Order::Foreground, 170);
+-        // Discord: the window sits 40 px inside the app's, 1220 px wide at most
+-        // (in a narrow app it takes all of it, as Discord's does).
+-        let inset = if screen.width() < 900.0 { 0.0 } else { 40.0 };
+-        let modal = screen.shrink2(vec2(((screen.width() - 1220.0) / 2.0).max(inset), inset));
+-        let search_id = egui::Id::new("settings_search");
+-        let active_id = egui::Id::new("settings_section_active");
+-        // Clicking off the window (on the dimmed app) closes it.
+-        close |= !dialog && super::pressed_outside(ctx, modal);
+-        egui::Area::new(egui::Id::new("settings_window")).order(Order::Foreground).fixed_pos(modal.min).show(ctx, |ui| {
+-            // (Not while a popup is open: egui's colour pickers are layers of
+-            // their own, and raising the window every frame buried them.
+-            // RustCord's dropdowns keep themselves above the window.)
+-            let me = ui.layer_id();
+-            if !picker && !ui.ctx().memory(|m| m.any_popup_open()) {
+-                ui.ctx().move_to_top(me);
+-            } else {
+-                // egui puts a popup on top only the first time it's ever
+-                // shown: opened again, it comes back where it was left, under
+-                // this window. Lift whatever is showing below.
+-                let below: Vec<egui::LayerId> = ui.ctx().memory(|m| {
+-                    let areas = m.areas();
+-                    m.layer_ids().take_while(|l| *l != me).filter(|l| l.order == Order::Foreground && l.id != egui::Id::new("settings_bg") && areas.is_visible(l)).collect()
+-                });
+-                for layer in below {
+-                    ui.ctx().move_to_top(layer);
+-                }
+-            }
+-            // Cover the window so the wheel and hover reach this layer (the
+-            // columns are child UIs, which don't grow it).
+-            ui.expand_to_include_rect(modal);
+-            // Taking the whole of a narrow window, it has no corners or edge.
+-            let corner = if inset == 0.0 { 0.0 } else { 12.0 };
+-            ui.painter().rect_filled(modal, corner, t.bg_primary);
+-            // The sidebar gives up some width in a narrow window, so the page
+-            // keeps room for its text (its labels end in "…" instead).
+-            let side = Rect::from_min_size(modal.min, vec2((modal.width() * 0.3).clamp(200.0, 254.0).round(), modal.height()));
+-            let sw = side.width();
+-            ui.painter().rect_filled(side, egui::Rounding { nw: corner, sw: corner, ne: 0.0, se: 0.0 }, t.bg_secondary);
+-            if corner > 0.0 {
+-                ui.painter().rect_stroke(modal, corner, Stroke::new(1.0_f32, t.border_subtle));
+-            }
+-
+-            // Your card: avatar, name, "Edit Profiles".
+-            let card = Rect::from_min_size(side.min + vec2(13.0, 12.0), vec2(sw - 26.0, 56.0));
+-            if let Some(me) = self.store.me.clone() {
+-                let resp = ui.interact(card, egui::Id::new("settings_card"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+-                if resp.hovered() || self.settings_tab == SettingsTab::Profiles {
+-                    ui.painter().rect_filled(card, 8.0, overlay(0.08));
+-                }
+-                let av = Rect::from_center_size(pos2(card.left() + 28.0, card.center().y), vec2(40.0, 40.0));
+-                paint_avatar(ui, av, Some(me.avatar_or_default(80)), me.display_name());
+-                let x = av.right() + 12.0;
+-                text_line(ui, x, card.center().y - 9.0, me.display_name(), bold_font(16.0), t.header_primary, card.right() - 8.0 - x);
+-                let w = text_line(ui, x, card.center().y + 11.0, crate::i18n::tr("Edit Profiles"), FontId::proportional(13.0), t.text_normal, card.right() - 24.0 - x);
+-                ui.painter().text(pos2(x + w + 5.0, card.center().y + 11.0), Align2::LEFT_CENTER, icon::EDIT, icon_font(11.0), t.text_normal);
+-                if resp.clicked() {
+-                    self.settings_tab = SettingsTab::Profiles;
+-                }
+-            }
+-
+-            // Search: narrows the sidebar to the pages and sections that match.
+-            let search_rect = Rect::from_min_size(pos2(side.left() + 17.0, card.bottom() + 8.0), vec2(sw - 34.0, 40.0));
+-            ui.painter().rect_filled(search_rect, 8.0, Color32::from_black_alpha(31));
+-            ui.painter().rect_stroke(search_rect, 8.0, Stroke::new(1.0_f32, overlay(0.2)));
+-            ui.painter().text(pos2(search_rect.left() + 18.0, search_rect.center().y), Align2::CENTER_CENTER, icon::SEARCH, icon_font(15.0), t.interactive_normal);
+-            let mut query: String = ui.data(|d| d.get_temp(search_id)).unwrap_or_default();
+-            let mut qui = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(pos2(search_rect.left() + 34.0, search_rect.top()), search_rect.max - vec2(8.0, 0.0))).layout(Layout::left_to_right(Align::Center)));
+-            qui.add(
+-                TextEdit::singleline(&mut query)
+-                    .id(egui::Id::new("settings_search_edit"))
+-                    .frame(false)
+-                    .hint_text(RichText::new(crate::i18n::tr("Search")).color(t.text_muted))
+-                    .font(FontId::proportional(16.0))
+-                    .desired_width(f32::INFINITY),
+-            );
+-            ui.data_mut(|d| d.insert_temp(search_id, query.clone()));
+-            let q = query.trim().to_lowercase();
+-
+-            // Pages, grouped; the open page lists its sections.
+-            let active_sub = ui.data(|d| d.get_temp::<usize>(active_id)).unwrap_or(0);
+-            let nav = Rect::from_min_max(pos2(side.left() + 13.0, search_rect.bottom() + 4.0), pos2(side.right() - 4.0, side.bottom() - 1.0));
+-            let mut sui = ui.new_child(egui::UiBuilder::new().max_rect(nav).layout(Layout::top_down(Align::Min)));
+-            let mut logout = false;
+-            let games_on = self.prefs.experiments.game_detection;
+-            ScrollArea::vertical().id_salt("settings_side").auto_shrink([false, false]).show(&mut sui, |ui| {
+-                ui.spacing_mut().item_spacing.y = 0.0;
+-                ui.add_space(8.0);
+-                let mut first = true;
+-                for (group, pages) in NAV {
+-                    let hit = |p: &Page| {
+-                        (p.tab != SettingsTab::RegisteredGames || games_on)
+-                            && (q.is_empty() || crate::i18n::tr(p.label).to_lowercase().contains(&q) || p.subs.iter().any(|s| crate::i18n::tr(s).to_lowercase().contains(&q)))
+-                    };
+-                    if !pages.iter().any(hit) {
+-                        continue;
+-                    }
+-                    if !first {
+-                        ui.add_space(12.0);
+-                        let y = ui.cursor().top();
+-                        ui.painter().hline((ui.cursor().left() + 4.0)..=(ui.cursor().left() + sw - 30.0), y, Stroke::new(1.0_f32, t.border_subtle));
+-                        ui.add_space(12.0);
+-                    }
+-                    first = false;
+-                    ui.horizontal(|ui| {
+-                        ui.add_space(12.0);
+-                        ui.add(egui::Label::new(RichText::new(crate::i18n::tr(group)).size(13.0).color(t.text_muted)).truncate());
+-                    });
+-                    ui.add_space(6.0);
+-                    for p in pages.iter().filter(|p| hit(p)) {
+-                        let selected = self.settings_tab == p.tab;
+-                        let (row, resp) = ui.allocate_exact_size(vec2(sw - 26.0, 36.0), Sense::click());
+-                        let row = Rect::from_min_size(row.min + vec2(4.0, 0.0), vec2(sw - 34.0, 36.0));
+-                        if selected || resp.hovered() {
+-                            ui.painter().rect_filled(row, 8.0, overlay(if selected { 0.16 } else { 0.08 }));
+-                        }
+-                        let fg = if selected || resp.hovered() { t.header_primary } else { t.interactive_normal };
+-                        nav_icon(ui, p.icon, pos2(row.left() + 18.0, row.center().y), fg);
+-                        text_line(ui, row.left() + 40.0, row.center().y, crate::i18n::tr(p.label), if selected { crate::style::medium(16.0) } else { FontId::proportional(16.0) }, fg, row.width() - 44.0);
+-                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+-                            self.settings_tab = p.tab;
+-                            super::standing::close_page(ui.ctx());
+-                            ui.data_mut(|d| d.insert_temp(active_id, 0usize));
+-                        }
+-                        // Its sections: all of them while the page is open,
+-                        // the matching ones while searching.
+-                        let searching = !q.is_empty() && !crate::i18n::tr(p.label).to_lowercase().contains(&q);
+-                        if !(selected && q.is_empty()) && !searching && !(selected && !q.is_empty()) {
+-                            continue;
+-                        }
+-                        let subs: Vec<(usize, &str)> = p.subs.iter().copied().enumerate().filter(|(_, s)| !searching || crate::i18n::tr(s).to_lowercase().contains(&q)).collect();
+-                        if subs.is_empty() {
+-                            continue;
+-                        }
+-                        ui.add_space(4.0);
+-                        let top = ui.cursor().top();
+-                        for (i, s) in &subs {
+-                            let (row, resp) = ui.allocate_exact_size(vec2(sw - 26.0, 32.0), Sense::click());
+-                            let on = selected && *i == active_sub;
+-                            let fg = if on || resp.hovered() { t.header_primary } else { t.interactive_normal };
+-                            text_line(ui, row.left() + 40.0, row.center().y, crate::i18n::tr(s), FontId::proportional(15.0), fg, row.width() - 44.0);
+-                            if on {
+-                                ui.painter().vline(row.left() + 21.5, (row.center().y - 10.0)..=(row.center().y + 10.0), Stroke::new(2.0_f32, t.header_primary));
+-                            }
+-                            if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+-                                self.settings_tab = p.tab;
+-                                super::standing::close_page(ui.ctx());
+-                                ui.data_mut(|d| {
+-                                    d.insert_temp(jump_id(), *i);
+-                                    d.insert_temp(active_id, *i);
+-                                });
++        self.voice_ui.want_devices(ctx);
++        let escape = !ctx.memory(|m| m.any_popup_open()) && ctx.input(|i| i.key_pressed(egui::Key::Escape));
++        let mut open = true;
++        let mut picked: Option<(bool, Option<String>, Option<String>)> = None;
++        let mut save = false;
++        let mut logout = false;
++        egui::Window::new("Áudio")
++            .id(egui::Id::new("lite_settings"))
++            .open(&mut open)
++            .collapsible(false)
++            .resizable(false)
++            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
++            .show(ctx, |ui| {
++                ui.set_width(340.0);
++                for input in [true, false] {
++                    ui.label(if input { "Microfone" } else { "Alto-falante" });
++                    let label = self.voice_ui.device_label(input);
++                    let choices = self.voice_ui.device_choices(input);
++                    crate::ui::select::Select::from_id_salt(("voice_device", input)).width(340.0).selected_text(label).show_ui(ui, |ui| {
++                        for c in choices {
++                            if crate::ui::select::option(ui, c.selected, c.label).clicked() && !c.selected {
++                                picked = Some((input, c.id, c.name));
+                             }
+                         }
+-                        ui.painter().vline(ui.cursor().left() + 21.5, (top + 2.0)..=(ui.cursor().top() - 2.0), Stroke::new(1.0_f32, t.border_subtle));
+-                        ui.add_space(4.0);
++                        if self.voice_ui.devices.is_none() {
++                            crate::ui::select::note(ui, "Procurando dispositivos…");
++                        }
++                    });
++                    let prefs = &mut self.voice_ui.prefs;
++                    let (value, max) = if input { (&mut prefs.input_volume, 100.0) } else { (&mut prefs.output_volume, 200.0) };
++                    let r = ui.add(egui::Slider::new(value, 0.0..=max).suffix("%").max_decimals(0));
++                    if r.changed() {
++                        self.voice_ui.apply();
+                     }
++                    save |= r.drag_stopped() || (r.changed() && !r.dragged());
++                    ui.add_space(12.0);
+                 }
+-                ui.add_space(12.0);
+-                let y = ui.cursor().top();
+-                ui.painter().hline((ui.cursor().left() + 4.0)..=(ui.cursor().left() + sw - 30.0), y, Stroke::new(1.0_f32, t.border_subtle));
+-                ui.add_space(12.0);
+-                let (row, resp) = ui.allocate_exact_size(vec2(sw - 26.0, 36.0), Sense::click());
+-                let row = Rect::from_min_size(row.min + vec2(4.0, 0.0), vec2(sw - 34.0, 36.0));
+-                if resp.hovered() {
+-                    ui.painter().rect_filled(row, 8.0, t.danger.gamma_multiply(0.15));
++                ui.separator();
++                let armed = ui.data(|d| d.get_temp::<bool>(confirm).unwrap_or(false));
++                if ui.button(if armed { "Clique de novo para sair da conta" } else { "Sair" }).clicked() {
++                    if armed {
++                        logout = true;
++                    } else {
++                        ui.data_mut(|d| d.insert_temp(confirm, true));
++                    }
+                 }
+-                nav_icon(ui, "logout", pos2(row.left() + 18.0, row.center().y), t.danger);
+-                ui.painter().text(pos2(row.left() + 40.0, row.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Log Out"), FontId::proportional(16.0), t.danger);
+-                logout = resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+-                ui.add_space(12.0);
+-                ui.horizontal(|ui| {
+-                    ui.add_space(12.0);
+-                    ui.label(RichText::new(concat!("RustCord ", env!("CARGO_PKG_VERSION"))).size(12.0).color(t.text_muted));
+-                });
+-                ui.add_space(16.0);
+             });
+-            if logout {
+-                close = true;
+-                self.logout();
+-            }
+-
+-            // Header: where you are, and the close button.
+-            let title = NAV.iter().flat_map(|(_, pages)| pages.iter()).find(|p| p.tab == self.settings_tab).map_or("Profiles", |p| p.label);
+-            let title = crate::i18n::tr(title);
+-            let standing = self.settings_tab == SettingsTab::Account && super::standing::page_open(ui.ctx());
+-            if standing {
+-                self.standing_breadcrumb(ui, &t, pos2(side.right() + 16.0, modal.top() + 25.0));
+-            } else {
+-                ui.painter().text(pos2(side.right() + 16.0, modal.top() + 25.0), Align2::LEFT_CENTER, title, crate::style::medium(16.0), t.header_primary);
+-            }
+-            let x = Rect::from_center_size(pos2(modal.right() - 25.0, modal.top() + 25.0), vec2(32.0, 32.0));
+-            let xr = ui.interact(x, egui::Id::new("settings_close"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::i18n::tr("Close (Esc)"));
+-            if xr.hovered() {
+-                ui.painter().rect_filled(x, 8.0, overlay(0.08));
+-            }
+-            ui.painter().text(x.center(), Align2::CENTER_CENTER, icon::CLOSE, icon_font(14.0), if xr.hovered() { t.header_primary } else { t.interactive_normal });
+-            close |= xr.clicked();
+-
+-            // The page: a 696 px column, centred, 64 px down.
+-            let content = Rect::from_min_max(pos2(side.right(), modal.top() + 50.0), pos2(modal.right() - 4.0, modal.bottom() - 1.0));
+-            ui.data_mut(|d| d.insert_temp(tops_id(), Vec::<f32>::new()));
+-            let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content).layout(Layout::top_down(Align::Min)));
+-            // (Account Standing's page scrolls on its own, from the top.)
+-            ScrollArea::vertical().id_salt(("settings_content", self.settings_tab as u8, standing)).auto_shrink([false, false]).show(&mut cui, |ui| {
+-                let col = 696.0_f32.min(content.width() - 56.0);
+-                let pad = ((content.width() - 12.0 - col) / 2.0).max(16.0);
+-                ui.horizontal_top(|ui| {
+-                    ui.add_space(pad);
+-                    ui.vertical(|ui| {
+-                        ui.set_width(col);
+-                        ui.spacing_mut().item_spacing.y = 4.0;
+-                        ui.add_space(if content.height() < 520.0 { 24.0 } else { 64.0 });
+-                        match self.settings_tab {
+-                            SettingsTab::Account if standing => self.standing_page(ui, &t),
+-                            SettingsTab::Account => self.account_tab(ui, &t),
+-                            SettingsTab::Profiles => self.profiles_tab(ui, &t),
+-                            SettingsTab::DataPrivacy => self.data_privacy_tab(ui, &t),
+-                            SettingsTab::Messaging => self.messaging_tab(ui, &t),
+-                            SettingsTab::Notifications => self.notifications_tab(ui, &t),
+-                            SettingsTab::Nitro => self.nitro_tab(ui, &t),
+-                            SettingsTab::ServerBoost => self.boost_tab(ui, &t),
+-                            SettingsTab::Subscriptions => self.subscriptions_tab(ui, &t),
+-                            SettingsTab::GiftInventory => self.gifts_tab(ui, &t),
+-                            SettingsTab::Billing => self.billing_tab(ui, &t),
+-                            SettingsTab::VoiceVideo => self.voice_tab(ui, &t),
+-                            SettingsTab::Appearance => self.appearance_tab(ui, &t),
+-                            SettingsTab::Accessibility => self.accessibility_tab(ui, &t),
+-                            SettingsTab::System => self.system_tab(ui, &t),
+-                            SettingsTab::Language => self.language_tab(ui, &t),
+-                            SettingsTab::ActivityPrivacy => self.activity_tab(ui, &t),
+-                            SettingsTab::RegisteredGames => self.registered_games_tab(ui, &t),
+-                            SettingsTab::Connections => self.connections_tab(ui, &t),
+-                            SettingsTab::Developer => self.developer_tab(ui, &t),
+-                            SettingsTab::ProcessViewer => self.process_viewer_tab(ui, &t),
+-                            SettingsTab::Experimental => self.experimental_tab(ui, &t),
+-                            SettingsTab::Plugins => self.plugins_tab(ui, &t),
+-                            SettingsTab::Themes => self.themes_tab(ui, &t),
+-                            SettingsTab::About => self.about_tab(ui, &t),
+-                        }
+-                        ui.add_space(64.0);
+-                    });
+-                });
+-            });
+-            // The section in view: the last one that starts above the upper
+-            // third (unless a click on one is still scrolling there).
+-            if ui.data(|d| d.get_temp::<usize>(jump_id())).is_none() {
+-                let tops: Vec<f32> = ui.data(|d| d.get_temp(tops_id())).unwrap_or_default();
+-                let line = content.top() + content.height() / 3.0;
+-                let now = tops.iter().rposition(|y| *y <= line).unwrap_or(0);
+-                ui.data_mut(|d| d.insert_temp(active_id, now));
+-            }
+-        });
+-        if self.settings_tab != SettingsTab::Nitro {
+-            self.let_go_of_nitro_pictures(ctx);
++        if let Some((input, id, name)) = picked {
++            self.voice_ui.choose_device(input, id, name);
++        }
++        if save {
++            self.voice_ui.changed();
+         }
+-        if close {
+-            self.close_settings(ctx);
++        self.settings_open = open && !escape && !logout;
++        if logout {
++            self.logout();
+         }
+     }
+ 
+diff --git a/apps/rustcord/src/ui/sidebar.rs b/apps/rustcord/src/ui/sidebar.rs
+index 9c54552..de6a8d8 100644
+--- a/apps/rustcord/src/ui/sidebar.rs
++++ b/apps/rustcord/src/ui/sidebar.rs
+@@ -2418,37 +2418,13 @@ impl RustCord {
+     fn home_list(&mut self, ui: &mut Ui, t: &Theme) -> bool {
+         // Discord's rows sit exactly 40 (pages) / 44 (DMs) px apart.
+         ui.spacing_mut().item_spacing.y = 0.0;
+-        // Friends row: 20 px icon 8 px in, 16 px medium label at 40 px, 8 px corners.
+-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(40.0)), Sense::click());
+-        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+-        let inner = rect.shrink2(vec2(8.0, 1.0));
+-        let sel = self.friends_open && !self.requests_open && self.store_page.is_none();
+-        if sel || resp.hovered() {
+-            ui.painter().rect_filled(inner, 8.0, if sel { t.bg_selected } else { t.bg_hover });
+-        }
+-        let fg = if sel { t.text_normal } else if resp.hovered() { t.interactive_hover } else { t.text_muted };
+-        super::paint_icon(ui.painter(), Rect::from_center_size(pos2(inner.left() + 18.0, inner.center().y), vec2(20.0, 20.0)), icon::FRIENDS, fg);
+-        ui.painter().text(pos2(inner.left() + 40.0, inner.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Friends"), crate::style::medium(16.0), fg);
+-        mention_badge(ui, pos2(inner.right() - 24.0, inner.center().y), self.pending_friend_badge());
+-        if resp.clicked() {
+-            self.friends_open = true;
+-            self.requests_open = false;
+-            self.store_page = None;
+-            self.current_channel = None;
+-            // Home (and the next start) comes back to Friends, as in Discord.
+-            self.last_channel.remove(&None);
+-        }
+         // Message Requests, Nitro, Shop and Quests: in-app pages. (Discord
+         // calls Nitro "Nitro Home" for those who have it, not Basic.)
+         use crate::features::StorePage;
+         let requests = self.pending_message_request_badge();
+-        let nitro = if self.has_tier2() { "Nitro Home" } else { "Nitro" };
+         let mut open: Option<Option<StorePage>> = None;
+         for (glyph, label, page, badge) in [
+             (icon::MAIL, crate::i18n::tr("Message Requests"), None, requests),
+-            (icon::NITRO, crate::i18n::tr(nitro), Some(StorePage::Nitro), 0),
+-            (icon::SHOP, crate::i18n::tr("Shop"), Some(StorePage::Shop), 0),
+-            (icon::QUESTS, crate::i18n::tr("Quests"), Some(StorePage::Quests), 0),
+         ] {
+             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(40.0)), Sense::click());
+             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+diff --git a/apps/rustcord/src/ui/typing_fx.rs b/apps/rustcord/src/ui/typing_fx.rs
+index 54d5d34..4744efd 100644
+--- a/apps/rustcord/src/ui/typing_fx.rs
++++ b/apps/rustcord/src/ui/typing_fx.rs
+@@ -35,7 +35,7 @@ impl Style {
+     }
+ 
+     pub fn active(&self) -> bool {
+-        self.anim != 0 || self.color != 0
++        false
+     }
+ }
+ 
+diff --git a/crates/rencord/src/plugins/mod.rs b/crates/rencord/src/plugins/mod.rs
+index fe33a38..7e7b91d 100644
+--- a/crates/rencord/src/plugins/mod.rs
++++ b/crates/rencord/src/plugins/mod.rs
+@@ -54,34 +54,5 @@ pub use unindent::Unindent;
+ use crate::Plugin;
+ 
+ pub fn builtin() -> Vec<Box<dyn Plugin>> {
+-    vec![
+-        Box::new(MessageLogger),
+-        Box::new(ClearUrls),
+-        Box::new(MessageSelect),
+-        Box::new(SilentTyping),
+-        Box::new(NoReplyMention),
+-        Box::new(TextReplace),
+-        Box::new(SendTimestamps),
+-        Box::new(MemberCount),
+-        Box::new(PlatformIndicators),
+-        Box::new(AnonymiseFileNames),
+-        Box::new(Unindent),
+-        Box::new(ReverseImageSearch),
+-        Box::new(Translate),
+-        Box::new(SilentMessageToggle),
+-        Box::new(ReadAllNotificationsButton),
+-        Box::new(ShowMeYourName),
+-        Box::new(TypingIndicator),
+-        Box::new(CallTimer),
+-        Box::new(Dock),
+-        Box::new(AlwaysTrust),
+-        Box::new(NoBlockedMessages),
+-        Box::new(BetterNsfwTag),
+-        Box::new(GameActivityToggle),
+-        Box::new(BetterFolders),
+-        Box::new(NoPendingCount),
+-        Box::new(BetterGifPicker),
+-        Box::new(ShowHiddenChannels),
+-        Box::new(FakeNitro),
+-    ]
++    Vec::new()
+ }
