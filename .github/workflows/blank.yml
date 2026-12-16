@@ -1,4 +1,4 @@
-
+# Compila o RustCord 0.4.49 "lite" (rustcord-lite.patch) com otimizações mais agressivas.
 name: Build otimizado
 
 on:
@@ -18,11 +18,23 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v7
+      - name: Manter quebras de linha do Linux (para o patch aplicar)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v7   # o seu repositório, onde está o patch
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v7   # o código do RustCord
         with:
           repository: VRonGitHub/RustCord
           ref: v0.4.49
+          path: rustcord
           persist-credentials: false
+
+      - name: Aplicar as remoções e a limpeza de RAM
+        working-directory: rustcord
+        run: git apply ../rustcord-lite.patch
 
       - name: Instalar NASM
         run: |
@@ -32,6 +44,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Compilar
+        working-directory: rustcord
         env:
           CARGO_PROFILE_RELEASE_LTO: fat           # o projeto usa "thin"
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1" # o padrão é 16
@@ -45,5 +58,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: rustcord-otimizado
-          path: target/release/rustcord.exe
+          path: rustcord/target/release/rustcord.exe
           if-no-files-found: error
