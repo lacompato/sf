@@ -60,3 +60,17 @@ jobs:
           name: rustcord-otimizado
           path: rustcord/target/release/rustcord.exe
           if-no-files-found: error
+
+      # Opcional: versão comprimida ao máximo. O arquivo fica bem menor, mas o
+      # Windows carrega o programa inteiro na RAM (usa mais memória e abre mais devagar).
+      - name: Comprimir com UPX
+        continue-on-error: true
+        run: |
+          choco install upx --no-progress -y
+          upx --best --lzma rustcord\target\release\rustcord.exe -o rustcord\target\release\rustcord-comprimido.exe
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rustcord-comprimido
+          path: rustcord/target/release/rustcord-comprimido.exe
+          if-no-files-found: ignore
