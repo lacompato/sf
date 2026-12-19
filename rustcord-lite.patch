@@ -33,7 +33,7 @@ index 81fee9d..2e8977e 100644
  
      let fnv1a = |s: &str| s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
 diff --git a/apps/rustcord/src/app.rs b/apps/rustcord/src/app.rs
-index 34fcf19..f5920f2 100644
+index 34fcf19..1624a5c 100644
 --- a/apps/rustcord/src/app.rs
 +++ b/apps/rustcord/src/app.rs
 @@ -789,6 +789,13 @@ pub fn now_ms() -> u64 {
@@ -55,7 +55,7 @@ index 34fcf19..f5920f2 100644
              login: LoginState::default(),
              store: Store::default(),
 -            theme: Theme::default(),
-+            theme: Theme::preset("ash"),
++            theme: Theme::mono(),
              theme_css: String::new(),
              theme_report: None,
              theme_status: String::new(),
@@ -130,7 +130,7 @@ index 34fcf19..f5920f2 100644
 -        // The font it names, if any (#45).
 -        let fonts = self.theme_report.as_ref().map(|r| r.fonts.clone()).unwrap_or_default();
 -        crate::style::use_theme_fonts(&self.ctx, &fonts);
-+        self.theme = Theme::preset("ash");
++        self.theme = Theme::mono();
 +        self.theme_report = None;
      }
  
@@ -287,6 +287,21 @@ index 51d3859..e1e64d0 100644
      if CURRENT.swap(i, Ordering::Relaxed) != i {
          if i != ENGLISH {
              // Unpacked here, not in the middle of the next frame.
+diff --git a/apps/rustcord/src/main.rs b/apps/rustcord/src/main.rs
+index 14b4cfa..4556ed3 100644
+--- a/apps/rustcord/src/main.rs
++++ b/apps/rustcord/src/main.rs
+@@ -128,8 +128,8 @@ fn main() -> eframe::Result<()> {
+         .with_title(if demo { "RustCord (demo)" } else { "RustCord" })
+         // Linux: matches rustcord.desktop, so the dock shows RustCord's icon.
+         .with_app_id("rustcord")
+-        .with_inner_size([1280.0, 800.0])
+-        .with_min_inner_size([940.0, 560.0])
++        .with_inner_size([1280.0, 720.0])
++        .with_min_inner_size([640.0, 400.0])
+         .with_icon(app_icon())
+         // Started at sign-in with "Start RustCord minimized": shown without
+         // taking the focus, on its way to the tray (see `RustCord::update`).
 diff --git a/apps/rustcord/src/net_images.rs b/apps/rustcord/src/net_images.rs
 index 6e1f99e..d3cc436 100644
 --- a/apps/rustcord/src/net_images.rs
@@ -315,10 +330,37 @@ index 1be7356..3171d24 100644
              // (Dropping the old one closes its window and ends its thread.)
              self.overlay = Overlay { window: run.then(|| win::Handle::start(ctx.clone())), ..Default::default() };
 diff --git a/apps/rustcord/src/store.rs b/apps/rustcord/src/store.rs
-index 9862f12..03b90cc 100644
+index 9862f12..7638405 100644
 --- a/apps/rustcord/src/store.rs
 +++ b/apps/rustcord/src/store.rs
-@@ -3160,13 +3160,7 @@ impl Store {
+@@ -690,7 +690,7 @@ fn parse_presence(v: &Value) -> Option<(Id, Presence)> {
+     if *TRACE.get_or_init(|| crate::diagnostics::dev_var("RUSTCORD_TRACE_USER").ok().and_then(|s| s.parse().ok())) == Some(id.0) {
+         log::info!("presence for {id}: {v}");
+     }
+-    let activities = parse_activities(&v["activities"]);
++    let activities = Vec::new();
+     let client_status = discord::model::ClientStatus::deserialize(&v["client_status"]).unwrap_or_default();
+     Some((id, Presence { status, activities, client_status }))
+ }
+@@ -2948,6 +2948,9 @@ impl Store {
+     /// Insert a live message. Ignored (returns false) if the channel's history
+     /// hasn't been loaded yet, so RustCord never shows a channel with a gap.
+     pub fn insert_message(&mut self, mut m: Message) -> bool {
++        if lite_hidden(&m) {
++            return false;
++        }
+         // Messages from channels that aren't open are dropped (and their
+         // authors not remembered): on a big account that's most traffic.
+         if !self.messages.get(&m.channel_id).is_some_and(|cm| cm.loaded) {
+@@ -3122,6 +3125,7 @@ impl Store {
+ 
+     /// Merge a REST page (newest-first) into the cache.
+     pub fn add_history(&mut self, channel: Id, before: Option<Id>, mut msgs: Vec<Message>) {
++        msgs.retain(|m| !lite_hidden(m));
+         self.learn_page(&mut msgs);
+         let cm = self.messages.entry(channel).or_default();
+         // An older page asked for before the list changed under it (Jump To
+@@ -3160,13 +3164,7 @@ impl Store {
  
      /// Name colour from the highest coloured role, like Discord.
      pub fn role_color(&self, guild: Option<Id>, roles: &[Id]) -> Option<u32> {
@@ -333,8 +375,19 @@ index 9862f12..03b90cc 100644
      }
  
      /// Role icon (image or Unicode emoji) of the highest role that has one.
+@@ -4303,3 +4301,10 @@ mod tests {
+         assert_eq!(store.members[&(Id(500), Id(2))].nick.as_deref(), Some("bobby"));
+     }
+ }
++
++/// lite: mensagens com imagem, vídeo ou aviso de boost não aparecem.
++fn lite_hidden(m: &Message) -> bool {
++    matches!(m.kind, 8..=11)
++        || m.attachments.iter().any(|a| a.width.is_some() || a.content_type.as_deref().is_some_and(|c| c.starts_with("image/") || c.starts_with("video/")))
++        || m.embeds.iter().any(|e| matches!(e.kind.as_deref(), Some("image" | "video" | "gifv")))
++}
 diff --git a/apps/rustcord/src/style.rs b/apps/rustcord/src/style.rs
-index f5cf962..0d8e009 100644
+index f5cf962..4b2065f 100644
 --- a/apps/rustcord/src/style.rs
 +++ b/apps/rustcord/src/style.rs
 @@ -725,7 +725,8 @@ impl Theme {
@@ -347,15 +400,19 @@ index f5cf962..0d8e009 100644
          v.extreme_bg_color = self.bg_tertiary;
          v.faint_bg_color = self.bg_secondary_alt;
          v.code_bg_color = self.bg_secondary_alt;
-@@ -753,6 +754,7 @@ impl Theme {
+@@ -753,6 +754,11 @@ impl Theme {
          // No spinner over pictures while they load (avatars, emoji, attachments): Discord
          // shows a blurred preview or nothing, never a circle.
          v.image_loading_spinners = false;
-+        ctx.style_mut(|s| s.animation_time = 0.0);
++        ctx.style_mut(|s| {
++            s.animation_time = 0.0;
++            s.spacing.item_spacing = egui::vec2(4.0, 2.0);
++            s.spacing.button_padding = egui::vec2(6.0, 2.0);
++        });
          ctx.set_visuals(v);
          ctx.style_mut(|s| s.spacing.menu_margin = egui::Margin::symmetric(12.0, 8.0));
          // For widgets drawn without a theme at hand (the dropdowns' rows).
-@@ -1782,170 +1784,170 @@ pub fn icon_font(size: f32) -> egui::FontId {
+@@ -1782,170 +1788,170 @@ pub fn icon_font(size: f32) -> egui::FontId {
  /// Icon code points: Segoe Fluent Icons ones (most drawn with Discord's own
  /// icon from `fonts/discord-icons.ttf`), plus Discord-only icons in U+F1001…
  pub mod icon {
@@ -654,6 +711,50 @@ index f5cf962..0d8e009 100644
  }
  
  /// `RichText` in the bold family.
+@@ -2581,3 +2587,43 @@ mod tests {
+         assert_eq!(layout("a\u{300}").rows[0].glyphs[1].advance_width, 0.0);
+     }
+ }
++
++impl Theme {
++    /// lite: tema cinza, sem nenhuma cor.
++    pub fn mono() -> Theme {
++        let mut t = Theme::preset("ash");
++        t.gradient = None;
++        t.text_mix = None;
++        t.bg_primary = gray(t.bg_primary);
++        t.bg_secondary = gray(t.bg_secondary);
++        t.bg_secondary_alt = gray(t.bg_secondary_alt);
++        t.bg_tertiary = gray(t.bg_tertiary);
++        t.bg_floating = gray(t.bg_floating);
++        t.bg_hover = gray(t.bg_hover);
++        t.bg_selected = gray(t.bg_selected);
++        t.bg_message_hover = gray(t.bg_message_hover);
++        t.bg_mentioned = gray(t.bg_mentioned);
++        t.input_bg = gray(t.input_bg);
++        t.text_normal = gray(t.text_normal);
++        t.text_muted = gray(t.text_muted);
++        t.header_primary = gray(t.header_primary);
++        t.header_secondary = gray(t.header_secondary);
++        t.interactive_normal = gray(t.interactive_normal);
++        t.interactive_hover = gray(t.interactive_hover);
++        t.interactive_active = gray(t.interactive_active);
++        t.interactive_muted = gray(t.interactive_muted);
++        t.text_link = gray(t.text_link);
++        t.accent = gray(t.accent);
++        t.danger = gray(t.danger);
++        t.channel_default = gray(t.channel_default);
++        t.border_subtle = gray(t.border_subtle);
++        t.surface_high = gray(t.surface_high);
++        t.notice_positive = (gray(t.notice_positive.0), gray(t.notice_positive.1));
++        t
++    }
++}
++
++fn gray(c: Color32) -> Color32 {
++    let y = (0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32).round() as u8;
++    Color32::from_rgba_premultiplied(y, y, y, c.a())
++}
 diff --git a/apps/rustcord/src/ui/brand_icons.rs b/apps/rustcord/src/ui/brand_icons.rs
 index 6e75fe0..905cb6d 100644
 --- a/apps/rustcord/src/ui/brand_icons.rs
@@ -682,7 +783,7 @@ index 6e75fe0..905cb6d 100644
  
  /// Discord's LinkExternalSmallIcon (the ↗ after a connection's name), white:
 diff --git a/apps/rustcord/src/ui/chat.rs b/apps/rustcord/src/ui/chat.rs
-index cce836f..d2b3471 100644
+index cce836f..9734fa5 100644
 --- a/apps/rustcord/src/ui/chat.rs
 +++ b/apps/rustcord/src/ui/chat.rs
 @@ -1290,12 +1290,6 @@ impl RustCord {
@@ -846,6 +947,37 @@ index cce836f..d2b3471 100644
              let open_profile = |resp: &Response, actions: &mut Vec<UiAction>| {
                  if m.kind == 24 {
                      return;
+@@ -4115,10 +4038,10 @@ impl RustCord {
+         };
+         let font = egui::FontId::proportional(px);
+         let text = p.layout_no_wrap(crate::i18n::trf(key, &[("count", &count)]), font.clone(), if can_open { t.text_normal } else { t.channel_default });
+-        let mut x = left + 72.0;
++        let mut x = left + 20.0;
+         let h = text.size().y;
+         x += text.size().x;
+-        p.galley(pos2(left + 72.0, y - h / 2.0), text, t.text_normal);
++        p.galley(pos2(left + 20.0, y - h / 2.0), text, t.text_normal);
+         if !can_open {
+             return false;
+         }
+@@ -4185,7 +4108,7 @@ impl RustCord {
+         if m.kind == 19 {
+             let row = ui.horizontal(|ui| {
+                 ui.spacing_mut().item_spacing.x = 4.0;
+-                ui.add_space(if compact { 64.0 } else { 72.0 });
++                ui.add_space(if compact { 16.0 } else { 20.0 });
+                 // (A reply only you can see names its message without carrying it.)
+                 let referenced = m.referenced_message.as_deref().or_else(|| m.message_reference.as_ref().and_then(|x| x.message_id).and_then(|id| self.store.message(m.channel_id, id)));
+                 match referenced {
+@@ -4308,7 +4231,7 @@ impl RustCord {
+             // spacing is half of that last gap).
+             ui.add_space(16.0 - ui.spacing().item_spacing.x);
+             ui.vertical(|ui| {
+-                ui.set_max_width((full_w - 72.0 - 24.0).max(100.0));
++                ui.set_max_width((full_w - 20.0 - 24.0).max(100.0));
+                 ui.spacing_mut().item_spacing.y = 3.0;
+                 if !grouped && !system {
+                     ui.horizontal(|ui| {
 @@ -4340,7 +4263,6 @@ impl RustCord {
                              }
                          }
@@ -863,6 +995,15 @@ index cce836f..d2b3471 100644
                  ui.painter().text(
                      pos2(rect.left() + 36.0, top + 12.0),
                      Align2::CENTER_CENTER,
+@@ -4448,7 +4370,7 @@ impl RustCord {
+                 self.hover_toolbar_ui(ui, m, rect, me, actions);
+             }
+             // (Not when the author's name / avatar took it for the member menu.)
+-            if hovered && ui.input(|i| i.pointer.secondary_clicked()) && !actions.iter().any(|a| matches!(a, UiAction::MemberMenu { .. } | UiAction::ThreadMenu(..))) {
++            if false && hovered && ui.input(|i| i.pointer.secondary_clicked()) && !actions.iter().any(|a| matches!(a, UiAction::MemberMenu { .. } | UiAction::ThreadMenu(..))) {
+                 let pos = ui.input(|i| i.pointer.interact_pos()).unwrap_or(rect.center());
+                 actions.push(UiAction::OpenContext { channel: m.channel_id, msg: m.id, pos });
+             }
 @@ -4671,7 +4593,6 @@ impl RustCord {
                          }
                      }
@@ -1206,6 +1347,32 @@ index f55f7a9..d2084e6 100644
      }
  
      /// "Clear all": Discord's "Are you sure?", then every incoming friend
+diff --git a/apps/rustcord/src/ui/guild_menu.rs b/apps/rustcord/src/ui/guild_menu.rs
+index e57cb86..a54d7ec 100644
+--- a/apps/rustcord/src/ui/guild_menu.rs
++++ b/apps/rustcord/src/ui/guild_menu.rs
+@@ -538,7 +538,7 @@ impl RustCord {
+             GuildAct::CreateEvent => self.open_events(g, true),
+             GuildAct::ActiveThreads => self.guild_dialog = Some(GuildDialog::ActiveThreads { guild: g }),
+             GuildAct::AppDirectory => self.open_app_directory(Some(g)),
+-            GuildAct::Boost => self.open_guild_page(g, super::guild_pages::GuildPage::Boosts),
++            GuildAct::Boost => {}
+             GuildAct::SecurityActions => {
+                 self.api(&tag_guild(g), Method::GET, format!("/guilds/{g}"), None);
+                 self.guild_dialog = Some(GuildDialog::Security { guild: g, invites: None, dms: None, hours: 2 });
+diff --git a/apps/rustcord/src/ui/guild_pages.rs b/apps/rustcord/src/ui/guild_pages.rs
+index 57abd94..2d7aa97 100644
+--- a/apps/rustcord/src/ui/guild_pages.rs
++++ b/apps/rustcord/src/ui/guild_pages.rs
+@@ -1544,7 +1544,7 @@ impl RustCord {
+         let Some(gs) = self.store.guilds.get(&gid) else { return };
+         let (_, boosts) = boost_level(&gs.guild);
+         let goal = super::boosts::boost_goal(&gs.guild);
+-        let bar = gs.guild.premium_progress_bar_enabled.unwrap_or(false);
++        let bar = false;
+         let perms = self.store.guild_perms(gid);
+         let shop = shows_shop(&gs.guild, perms);
+         // Discord's Members page: Community servers, ones approving members by
 diff --git a/apps/rustcord/src/ui/inbox.rs b/apps/rustcord/src/ui/inbox.rs
 index 49e7483..44fdb9d 100644
 --- a/apps/rustcord/src/ui/inbox.rs
@@ -1221,7 +1388,7 @@ index 49e7483..44fdb9d 100644
  
      pub fn open_inbox_on(&mut self, anchor: Pos2, tab: Tab) {
 diff --git a/apps/rustcord/src/ui/members.rs b/apps/rustcord/src/ui/members.rs
-index ffca7a1..43c65b2 100644
+index ffca7a1..6d85a7a 100644
 --- a/apps/rustcord/src/ui/members.rs
 +++ b/apps/rustcord/src/ui/members.rs
 @@ -97,7 +97,7 @@ impl RustCord {
@@ -1233,13 +1400,45 @@ index ffca7a1..43c65b2 100644
                          ui.add_space(4.0);
                      }
                      Some(ListItem::Member { user, nick, roles: member_roles, presence, boosting_since, .. }) => {
+@@ -162,7 +162,7 @@ impl RustCord {
+                             }
+                             x = crown.right();
+                         }
+-                        if let Some(since) = boosting_since {
++                        if let (Some(since), true) = (boosting_since, false) {
+                             let gem = Rect::from_min_size(pos2(x + 3.0, y - 6.0), vec2(14.0, 14.0));
+                             painter.text(gem.center(), Align2::CENTER_CENTER, icon::BOOST, icon_font(14.0), BOOST_PINK);
+                             if ui.rect_contains_pointer(gem) {
 diff --git a/apps/rustcord/src/ui/mod.rs b/apps/rustcord/src/ui/mod.rs
-index 1f5a91a..e83a82a 100644
+index 1f5a91a..a838117 100644
 --- a/apps/rustcord/src/ui/mod.rs
 +++ b/apps/rustcord/src/ui/mod.rs
-@@ -131,7 +131,7 @@ pub fn members_slide() -> egui::Id {
+@@ -115,23 +115,23 @@ use eframe::egui::{
+ use std::time::Duration;
+ 
+ /// Layout sizes from Discord's own CSS (visual refresh).
+-pub const TITLE_BAR: f32 = 32.0;
+-pub const GUILD_BAR: f32 = 72.0;
++pub const TITLE_BAR: f32 = 26.0;
++pub const GUILD_BAR: f32 = 64.0;
+ /// Server list + channel list together (Discord's --custom-guild-sidebar-width):
+ /// 375 by default, resizable between 264 and 432 by dragging its edge.
+-pub const SIDEBAR_DEFAULT: f32 = 375.0;
+-pub const SIDEBAR_MIN: f32 = 264.0;
+-pub const SIDEBAR_MAX: f32 = 432.0;
++pub const SIDEBAR_DEFAULT: f32 = 280.0;
++pub const SIDEBAR_MIN: f32 = 200.0;
++pub const SIDEBAR_MAX: f32 = 340.0;
+ /// The channel list's default width.
+ pub const SIDEBAR: f32 = SIDEBAR_DEFAULT - GUILD_BAR;
+-pub const MEMBERS: f32 = 264.0;
++pub const MEMBERS: f32 = 180.0;
+ /// The member list's slide in, started as it's opened.
+ pub fn members_slide() -> egui::Id {
+     egui::Id::new("members_slide")
  }
- pub const HEADER: f32 = 48.0;
+-pub const HEADER: f32 = 48.0;
++pub const HEADER: f32 = 32.0;
  /// Space kept free under the server and channel lists for the floating user panel.
 -pub const USER_PANEL_SPACE: f32 = 72.0;
 +pub const USER_PANEL_SPACE: f32 = 16.0;
