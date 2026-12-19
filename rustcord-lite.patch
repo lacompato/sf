@@ -1,3 +1,16 @@
+diff --git a/apps/rustcord/Cargo.toml b/apps/rustcord/Cargo.toml
+index d2dbcbb..4ede001 100644
+--- a/apps/rustcord/Cargo.toml
++++ b/apps/rustcord/Cargo.toml
+@@ -35,7 +35,7 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+ # the desktop's keyring (Secret Service: GNOME Keyring, KWallet), which survives
+ # a restart, unlike the kernel keyring alone.
+ keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native-sync-persistent", "crypto-rust"] }
+-log = "0.4"
++log = { version = "0.4", features = ["max_level_off"] }
+ mimalloc = { version = "0.1", default-features = false }
+ # mi_collect / statistics (handing freed memory back to Windows when idle).
+ libmimalloc-sys = { version = "0.1", features = ["extended"] }
 diff --git a/apps/rustcord/build.rs b/apps/rustcord/build.rs
 index 81fee9d..2e8977e 100644
 --- a/apps/rustcord/build.rs
@@ -20,7 +33,7 @@ index 81fee9d..2e8977e 100644
  
      let fnv1a = |s: &str| s.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
 diff --git a/apps/rustcord/src/app.rs b/apps/rustcord/src/app.rs
-index 34fcf19..f9e4f01 100644
+index 34fcf19..f5920f2 100644
 --- a/apps/rustcord/src/app.rs
 +++ b/apps/rustcord/src/app.rs
 @@ -789,6 +789,13 @@ pub fn now_ms() -> u64 {
@@ -122,6 +135,40 @@ index 34fcf19..f9e4f01 100644
      }
  
      /// The RGB colour choice's accent where the wheel is now, as
+@@ -4619,32 +4598,7 @@ impl RustCord {
+     /// A DM or a mention arrived: the Windows notification and the sound
+     /// (Settings → Notifications), unless you're looking at that channel.
+     fn message_alert(&mut self, guild: Option<Id>, channel: Id, author: Id, who: &str, text: &str) {
+-        let muted = self.store.channel_muted(channel) || guild.is_some_and(|g| self.store.guild_muted(g));
+-        let blocked = self.store.relationships.get(&author).is_some_and(|r| r.kind == 2 || r.user_ignored);
+-        if muted || blocked || self.store.my_status == "dnd" {
+-            return;
+-        }
+-        let reading = self.screen == Screen::Main && self.current_channel == Some(channel) && self.ctx.input(|i| i.focused);
+-        let sound = if reading { self.prefs.sound_current_channel } else { self.prefs.sound_message };
+-        if sound && self.prefs.sounds_allowed() {
+-            self.audio.cue(crate::audio::Cue::Message, self.cue_volume());
+-        }
+-        if reading || !self.prefs.desktop_notifications || self.prefs.streaming_hides(|p| p.streamer_no_notifications) {
+-            return;
+-        }
+-        let title = match guild.and_then(|g| self.store.guilds.get(&g)) {
+-            Some(g) => format!("{who} (#{}, {})", self.store.channel_name(channel), g.guild.name),
+-            None => who.to_string(),
+-        };
+-        let body = self.readable_mentions(guild, channel, text);
+-        let body = if body.trim().is_empty() { crate::i18n::tr("Sent an attachment").to_string() } else { body };
+-        self.notified = Some((guild, channel));
+-        crate::tray::notify(&title, &body);
+-        // Discord flashes the taskbar button along with the notification
+-        // ("Enable Taskbar Flashing"); not while RustCord is the window in use.
+-        if self.prefs.taskbar_flashing && !self.ctx.input(|i| i.focused) {
+-            crate::tray::flash_taskbar(self.hwnd);
+-        }
++        return;
+     }
+ 
+     /// Mentions as Discord's notifications show them ("@name"), not as raw `<@id>`.
 diff --git a/apps/rustcord/src/backend.rs b/apps/rustcord/src/backend.rs
 index 56b8e85..8e95b5b 100644
 --- a/apps/rustcord/src/backend.rs
@@ -135,6 +182,48 @@ index 56b8e85..8e95b5b 100644
      }
  
      // Friend-list changes, one at a time and paced (see `relationship_queue`).
+diff --git a/apps/rustcord/src/camera.rs b/apps/rustcord/src/camera.rs
+index fd45331..e485697 100644
+--- a/apps/rustcord/src/camera.rs
++++ b/apps/rustcord/src/camera.rs
+@@ -10,7 +10,7 @@ use std::sync::mpsc::Receiver;
+ use std::sync::Arc;
+ 
+ /// The camera glyph (Segoe icons' "Video").
+-pub const CAMERA: &str = "\u{E714}";
++pub const CAMERA: &str = "";
+ 
+ #[derive(Default)]
+ pub struct CameraState {
+diff --git a/apps/rustcord/src/diagnostics.rs b/apps/rustcord/src/diagnostics.rs
+index 1e29e26..989755d 100644
+--- a/apps/rustcord/src/diagnostics.rs
++++ b/apps/rustcord/src/diagnostics.rs
+@@ -85,7 +85,7 @@ pub fn init() {
+     // another account or a sandbox), a second name is used.
+     let names: &[&str] =
+         if std::env::var_os("RUSTCORD_KEEP_OTHERS").is_some() { &["rustcord-test.log"] } else { &["rustcord.log", "rustcord-2.log"] };
+-    let file = dir.and_then(|d| {
++    let file: Option<File> = None::<std::path::PathBuf>.and_then(|d| {
+         let _ = std::fs::create_dir_all(&d);
+         names.iter().find_map(|name| {
+             let path = d.join(name);
+@@ -101,6 +101,7 @@ pub fn init() {
+     });
+     // (RustCord's own crates are let through at debug, for Settings → Voice & Video →
+     // Debug logging; `set_debug` holds everything at info until that is switched on.)
++    if false {
+     let mut builder = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,rustcord=debug,discord=debug,voice=debug,rencord=debug,wgpu=warn,naga=warn"));
+     // The network libraries never log below info, whatever RUST_LOG says: at
+     // trace they write whole frames and requests, and the gateway's IDENTIFY
+@@ -117,6 +118,7 @@ pub fn init() {
+         .target(env_logger::Target::Pipe(Box::new(Tee { file: file.map(Mutex::new) })))
+         .format_timestamp_millis()
+         .init();
++    }
+     log::info!("RustCord {} starting (pid {})", env!("CARGO_PKG_VERSION"), std::process::id());
+     if std::env::var_os("RUSTCORD_KEEP_OTHERS").is_some() {
+         let folder = crate::paths::config_dir().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
 diff --git a/apps/rustcord/src/features.rs b/apps/rustcord/src/features.rs
 index d77f7db..c599706 100644
 --- a/apps/rustcord/src/features.rs
@@ -158,6 +247,32 @@ index d77f7db..c599706 100644
  }
  
  /// Server folders left open last time (Discord remembers them too).
+diff --git a/apps/rustcord/src/golive.rs b/apps/rustcord/src/golive.rs
+index 53ecf24..2ea1fdd 100644
+--- a/apps/rustcord/src/golive.rs
++++ b/apps/rustcord/src/golive.rs
+@@ -20,9 +20,9 @@ use std::sync::Arc;
+ use std::time::{Duration, Instant};
+ 
+ /// Segoe Fluent "screen" (share) and full-screen glyphs.
+-pub const SCREEN: &str = "\u{E7F4}";
+-pub const FULLSCREEN: &str = "\u{E740}";
+-pub const EXIT_FULLSCREEN: &str = "\u{E73F}";
++pub const SCREEN: &str = "";
++pub const FULLSCREEN: &str = "";
++pub const EXIT_FULLSCREEN: &str = "";
+ /// Discord's LIVE red.
+ pub const LIVE_RED: Color32 = Color32::from_rgb(0xed, 0x42, 0x45);
+ /// How long Discord gets to set a stream up.
+@@ -347,7 +347,7 @@ pub(crate) fn fit(outer: Rect, w: f32, h: f32) -> Rect {
+ }
+ 
+ /// Discord's speaker with a cross (a stream muted for you).
+-pub const SPEAKER_OFF: &str = "\u{E74F}";
++pub const SPEAKER_OFF: &str = "";
+ /// Discord's EyeIcon (in `fonts/discord-icons.ttf`).
+ const EYE: &str = "\u{F100D}";
+ 
 diff --git a/apps/rustcord/src/i18n.rs b/apps/rustcord/src/i18n.rs
 index 51d3859..e1e64d0 100644
 --- a/apps/rustcord/src/i18n.rs
@@ -172,6 +287,20 @@ index 51d3859..e1e64d0 100644
      if CURRENT.swap(i, Ordering::Relaxed) != i {
          if i != ENGLISH {
              // Unpacked here, not in the middle of the next frame.
+diff --git a/apps/rustcord/src/net_images.rs b/apps/rustcord/src/net_images.rs
+index 6e1f99e..d3cc436 100644
+--- a/apps/rustcord/src/net_images.rs
++++ b/apps/rustcord/src/net_images.rs
+@@ -279,6 +279,9 @@ impl ImageLoader for FastImages {
+     }
+ 
+     fn load(&self, ctx: &egui::Context, uri: &str, hint: SizeHint) -> ImageLoadResult {
++        if uri.starts_with("https://") {
++            return Ok(ImagePoll::Ready { image: std::sync::Arc::new(egui::ColorImage::from_rgba_unmultiplied([1, 1], &[0, 0, 0, 0])) });
++        }
+         let web = uri.starts_with("https://");
+         // The player's frames aren't this loader's. (A GIF is: its first frame.)
+         let video_frame = crate::video::split_frame_uri(uri).is_some();
 diff --git a/apps/rustcord/src/overlay.rs b/apps/rustcord/src/overlay.rs
 index 1be7356..3171d24 100644
 --- a/apps/rustcord/src/overlay.rs
@@ -185,8 +314,27 @@ index 1be7356..3171d24 100644
          if run != self.overlay.window.is_some() {
              // (Dropping the old one closes its window and ends its thread.)
              self.overlay = Overlay { window: run.then(|| win::Handle::start(ctx.clone())), ..Default::default() };
+diff --git a/apps/rustcord/src/store.rs b/apps/rustcord/src/store.rs
+index 9862f12..03b90cc 100644
+--- a/apps/rustcord/src/store.rs
++++ b/apps/rustcord/src/store.rs
+@@ -3160,13 +3160,7 @@ impl Store {
+ 
+     /// Name colour from the highest coloured role, like Discord.
+     pub fn role_color(&self, guild: Option<Id>, roles: &[Id]) -> Option<u32> {
+-        let g = self.guilds.get(&guild?)?;
+-        g.guild
+-            .roles
+-            .iter()
+-            .filter(|r| r.color != 0 && roles.contains(&r.id))
+-            .max_by_key(|r| r.position)
+-            .map(|r| crate::ui::custom_color(r.color))
++        return None;
+     }
+ 
+     /// Role icon (image or Unicode emoji) of the highest role that has one.
 diff --git a/apps/rustcord/src/style.rs b/apps/rustcord/src/style.rs
-index f5cf962..5235d7e 100644
+index f5cf962..0d8e009 100644
 --- a/apps/rustcord/src/style.rs
 +++ b/apps/rustcord/src/style.rs
 @@ -725,7 +725,8 @@ impl Theme {
@@ -207,6 +355,305 @@ index f5cf962..5235d7e 100644
          ctx.set_visuals(v);
          ctx.style_mut(|s| s.spacing.menu_margin = egui::Margin::symmetric(12.0, 8.0));
          // For widgets drawn without a theme at hand (the dropdowns' rows).
+@@ -1782,170 +1784,170 @@ pub fn icon_font(size: f32) -> egui::FontId {
+ /// Icon code points: Segoe Fluent Icons ones (most drawn with Discord's own
+ /// icon from `fonts/discord-icons.ttf`), plus Discord-only icons in U+F1001…
+ pub mod icon {
+-    pub const HASH: &str = "\u{F1001}";
+-    pub const ANNOUNCEMENT: &str = "\u{F1002}";
+-    pub const FORUM: &str = "\u{F1003}";
+-    pub const STAGE: &str = "\u{F1004}";
+-    pub const THREAD: &str = "\u{F1005}";
++    pub const HASH: &str = "";
++    pub const ANNOUNCEMENT: &str = "";
++    pub const FORUM: &str = "";
++    pub const STAGE: &str = "";
++    pub const THREAD: &str = "";
+     /// Discord's header "Threads" button (spools of thread).
+-    pub const THREADS: &str = "\u{F1018}";
+-    pub const GIFT: &str = "\u{F1008}";
+-    pub const GIF: &str = "\u{F1009}";
+-    pub const STICKER: &str = "\u{F100A}";
+-    pub const BOOST: &str = "\u{F100B}";
+-    pub const FRIENDS: &str = "\u{F100C}";
+-    pub const USER_PLUS: &str = "\u{F100E}";
++    pub const THREADS: &str = "";
++    pub const GIFT: &str = "";
++    pub const GIF: &str = "";
++    pub const STICKER: &str = "";
++    pub const BOOST: &str = "";
++    pub const FRIENDS: &str = "";
++    pub const USER_PLUS: &str = "";
+     /// A handset with sound waves (Discord's "Start Voice Call").
+-    pub const PHONE_CALL: &str = "\u{F1015}";
++    pub const PHONE_CALL: &str = "";
+     /// People with a plus (Discord's "Add to DM"; the button isn't built yet).
+     #[allow(dead_code)]
+-    pub const GROUP_PLUS: &str = "\u{F1016}";
++    pub const GROUP_PLUS: &str = "";
+     /// A filled person in a circle (Discord's "Show User Profile").
+-    pub const USER_CIRCLE: &str = "\u{F1017}";
++    pub const USER_CIRCLE: &str = "";
+     /// Discord's BadgeIcon (a rosette), OrbsIcon, UserCircleIcon (filled) and
+     /// ChevronSmallRightIcon.
+-    pub const BADGE: &str = "\u{F1019}";
+-    pub const ORBS: &str = "\u{F101A}";
+-    pub const USER_CIRCLE_FILLED: &str = "\u{F101B}";
+-    pub const CHEVRON_SMALL_RIGHT: &str = "\u{F101C}";
+-    pub const CHEVRON_SMALL_LEFT: &str = "\u{F1035}";
++    pub const BADGE: &str = "";
++    pub const ORBS: &str = "";
++    pub const USER_CIRCLE_FILLED: &str = "";
++    pub const CHEVRON_SMALL_RIGHT: &str = "";
++    pub const CHEVRON_SMALL_LEFT: &str = "";
+     /// Discord's ArrowsUpDownIcon (the search results' Sort).
+-    pub const ARROWS_UP_DOWN: &str = "\u{F1034}";
++    pub const ARROWS_UP_DOWN: &str = "";
+     /// Discord's FiltersHorizontalIcon (the search results' Filters).
+-    pub const FILTERS: &str = "\u{F1036}";
++    pub const FILTERS: &str = "";
+     /// EmbedIcon, PollsIcon, RobotIcon, WebhookIcon and UserIcon (the
+     /// search Filters window's Has and Author Type).
+-    pub const EMBED: &str = "\u{F1037}";
+-    pub const POLLS: &str = "\u{F1038}";
+-    pub const ROBOT: &str = "\u{F1039}";
+-    pub const WEBHOOK: &str = "\u{F103A}";
+-    pub const USER: &str = "\u{F103B}";
++    pub const EMBED: &str = "";
++    pub const POLLS: &str = "";
++    pub const ROBOT: &str = "";
++    pub const WEBHOOK: &str = "";
++    pub const USER: &str = "";
+     /// Discord's VoiceLowIcon (a media player's volume under half).
+-    pub const SPEAKER_LOW: &str = "\u{F103C}";
++    pub const SPEAKER_LOW: &str = "";
+     /// DenyIcon (messages from someone you blocked) and ChatXIcon (removed
+     /// from a suspended account).
+-    pub const DENY: &str = "\u{F103D}";
+-    pub const CHAT_X: &str = "\u{F103E}";
++    pub const DENY: &str = "";
++    pub const CHAT_X: &str = "";
+     /// TimerIcon (slowmode, beside the typing line).
+-    pub const TIMER: &str = "\u{F103F}";
++    pub const TIMER: &str = "";
+     /// MagnifyingGlassPlus/MinusIcon (the media viewer's Zoom In / Out).
+-    pub const ZOOM_IN: &str = "\u{F1040}";
+-    pub const ZOOM_OUT: &str = "\u{F1041}";
++    pub const ZOOM_IN: &str = "";
++    pub const ZOOM_OUT: &str = "";
+     /// WindowLaunchIcon and DownloadIcon in Discord's own shapes (OPEN_EXTERNAL
+     /// and DOWNLOAD are Segoe's on Windows).
+-    pub const WINDOW_LAUNCH: &str = "\u{F1042}";
+-    pub const SAVE_MEDIA: &str = "\u{F1043}";
++    pub const WINDOW_LAUNCH: &str = "";
++    pub const SAVE_MEDIA: &str = "";
+     /// The formatting bar's TextBold/Italic/Underline/Strikethrough, Quote
+     /// and Code icons.
+-    pub const BOLD: &str = "\u{F1044}";
+-    pub const ITALIC: &str = "\u{F1045}";
+-    pub const UNDERLINE: &str = "\u{F1046}";
+-    pub const STRIKETHROUGH: &str = "\u{F1047}";
+-    pub const QUOTE: &str = "\u{F1048}";
+-    pub const CODE: &str = "\u{F1049}";
++    pub const BOLD: &str = "";
++    pub const ITALIC: &str = "";
++    pub const UNDERLINE: &str = "";
++    pub const STRIKETHROUGH: &str = "";
++    pub const QUOTE: &str = "";
++    pub const CODE: &str = "";
+     /// HourglassIcon, ListViewIcon, XSmallBoldIcon, XSmallIcon (join applications).
+-    pub const HOURGLASS: &str = "\u{F104A}";
+-    pub const LIST_VIEW: &str = "\u{F104B}";
+-    pub const X_SMALL_BOLD: &str = "\u{F104C}";
+-    pub const X_SMALL: &str = "\u{F104D}";
++    pub const HOURGLASS: &str = "";
++    pub const LIST_VIEW: &str = "";
++    pub const X_SMALL_BOLD: &str = "";
++    pub const X_SMALL: &str = "";
+     /// CircleInformationIcon, ArrowSmallLeft/Right, EyeSlashIcon.
+-    pub const CIRCLE_INFO: &str = "\u{F101D}";
+-    pub const ARROW_LEFT: &str = "\u{F101E}";
+-    pub const ARROW_RIGHT: &str = "\u{F101F}";
+-    pub const EYE_SLASH: &str = "\u{F1020}";
++    pub const CIRCLE_INFO: &str = "";
++    pub const ARROW_LEFT: &str = "";
++    pub const ARROW_RIGHT: &str = "";
++    pub const EYE_SLASH: &str = "";
+     /// GameControllerIcon, LightningIcon, FireIcon and the "New Player" sprout
+     /// (Discord's recent-activity cards).
+-    pub const GAME_CONTROLLER: &str = "\u{F1021}";
+-    pub const BOLT: &str = "\u{F1022}";
+-    pub const FLAME: &str = "\u{F1023}";
+-    pub const SPROUT: &str = "\u{F1024}";
++    pub const GAME_CONTROLLER: &str = "";
++    pub const BOLT: &str = "";
++    pub const FLAME: &str = "";
++    pub const SPROUT: &str = "";
+     /// MusicIcon, TvIcon and AppsIcon (what someone is doing, in the member
+     /// and DM lists) and StickerSmallIcon (a sticker's tooltip).
+-    pub const MUSIC: &str = "\u{F1025}";
+-    pub const TV: &str = "\u{F1026}";
+-    pub const APPS: &str = "\u{F1027}";
+-    pub const STICKER_SMALL: &str = "\u{F1028}";
++    pub const MUSIC: &str = "";
++    pub const TV: &str = "";
++    pub const APPS: &str = "";
++    pub const STICKER_SMALL: &str = "";
+     /// CrownIcon: the group owner in a group DM's member list.
+-    pub const CROWN: &str = "\u{F1029}";
++    pub const CROWN: &str = "";
+     /// ChatIcon (solid bubble): the Message button on a friends-list row.
+-    pub const CHAT: &str = "\u{F102A}";
++    pub const CHAT: &str = "";
+     /// DpadIcon, UserPlayIcon and EyeIcon: the "+" menu's invites to play,
+     /// listen along and watch.
+-    pub const DPAD: &str = "\u{F102B}";
+-    pub const USER_PLAY: &str = "\u{F102C}";
+-    pub const EYE: &str = "\u{F100D}";
++    pub const DPAD: &str = "";
++    pub const USER_PLAY: &str = "";
++    pub const EYE: &str = "";
+     /// The platforms a game is on (beside "@game" results): Discord's
+     /// screen, phone, controller and Roblox icons.
+-    pub const DESKTOP: &str = "\u{E7F4}";
+-    pub const MOBILE: &str = "\u{F102D}";
+-    pub const ROBLOX: &str = "\u{F102E}";
++    pub const DESKTOP: &str = "";
++    pub const MOBILE: &str = "";
++    pub const ROBLOX: &str = "";
+     /// A game invite's platforms: Discord's Xbox, PlayStation, Apple,
+     /// Android and VR headset icons.
+-    pub const XBOX: &str = "\u{F102F}";
+-    pub const PLAYSTATION: &str = "\u{F1030}";
+-    pub const APPLE: &str = "\u{F1031}";
+-    pub const VR_HEADSET: &str = "\u{F1032}";
+-    pub const ANDROID: &str = "\u{F1033}";
+-    pub const INVITE: &str = "\u{E8FA}";
+-    pub const MIC_OFF: &str = "\u{F781}";
+-    pub const DEAFENED: &str = "\u{F100F}";
+-    pub const VOICE: &str = "\u{F1010}";
++    pub const XBOX: &str = "";
++    pub const PLAYSTATION: &str = "";
++    pub const APPLE: &str = "";
++    pub const VR_HEADSET: &str = "";
++    pub const ANDROID: &str = "";
++    pub const INVITE: &str = "";
++    pub const MIC_OFF: &str = "";
++    pub const DEAFENED: &str = "";
++    pub const VOICE: &str = "";
+     /// LockIcon (Nitro-locked emoji in the picker).
+-    pub const LOCK: &str = "\u{E72E}";
+-    pub const TEXT_LOCK: &str = "\u{F1011}";
+-    pub const VOICE_LOCK: &str = "\u{F1012}";
+-    pub const ANNOUNCEMENT_LOCK: &str = "\u{F1013}";
+-    pub const FORUM_LOCK: &str = "\u{F1014}";
+-    pub const BELL_SLASH: &str = "\u{E7ED}";
+-    pub const BELL: &str = "\u{EA8F}";
+-    pub const CALENDAR: &str = "\u{E787}";
+-    pub const LEAVE: &str = "\u{E7E8}";
+-    pub const EDIT: &str = "\u{E70F}";
+-    pub const REPLY: &str = "\u{E7A7}";
+-    pub const FORWARD: &str = "\u{E7A6}";
+-    pub const COPY: &str = "\u{E8C8}";
+-    pub const PIN: &str = "\u{E718}";
+-    pub const UNPIN: &str = "\u{E77A}";
+-    pub const UNREAD: &str = "\u{F1006}";
+-    pub const LINK: &str = "\u{E71B}";
+-    pub const DOWNLOAD: &str = "\u{E896}";
+-    pub const OPEN_EXTERNAL: &str = "\u{E8A7}";
+-    pub const SPEAK: &str = "\u{E767}";
+-    pub const DELETE: &str = "\u{E74D}";
+-    pub const ID: &str = "\u{E8EC}";
+-    pub const EMOJI: &str = "\u{E76E}";
+-    pub const CHEVRON: &str = "\u{E76C}";
+-    pub const ADD: &str = "\u{E710}";
+-    pub const MORE: &str = "\u{E712}";
+-    pub const PLUGIN: &str = "\u{EA86}";
+-    pub const MESSAGE: &str = "\u{E8BD}";
+-    pub const FILE: &str = "\u{E8A5}";
+-    pub const AUDIO: &str = "\u{E8D6}";
+-    pub const FOLDER: &str = "\u{E8B7}";
+-    pub const PEOPLE: &str = "\u{E716}";
+-    pub const SETTINGS: &str = "\u{E713}";
+-    pub const CHECK: &str = "\u{E73E}";
+-    pub const CLOSE: &str = "\u{E711}";
+-    pub const MAIL: &str = "\u{F1006}";
+-    pub const SHIELD: &str = "\u{EA18}";
+-    pub const BACK: &str = "\u{E72B}";
+-    pub const FORWARD_NAV: &str = "\u{E72A}";
+-    pub const INBOX: &str = "\u{E715}";
+-    pub const HELP: &str = "\u{E897}";
+-    pub const GAME: &str = "\u{E7FC}";
+-    pub const PROFILE: &str = "\u{E77B}";
+-    pub const SEARCH: &str = "\u{E721}";
+-    pub const MIC: &str = "\u{E720}";
+-    pub const HEADPHONES: &str = "\u{E7F6}";
+-    pub const CHEVRON_DOWN: &str = "\u{E70D}";
++    pub const LOCK: &str = "";
++    pub const TEXT_LOCK: &str = "";
++    pub const VOICE_LOCK: &str = "";
++    pub const ANNOUNCEMENT_LOCK: &str = "";
++    pub const FORUM_LOCK: &str = "";
++    pub const BELL_SLASH: &str = "";
++    pub const BELL: &str = "";
++    pub const CALENDAR: &str = "";
++    pub const LEAVE: &str = "";
++    pub const EDIT: &str = "";
++    pub const REPLY: &str = "";
++    pub const FORWARD: &str = "";
++    pub const COPY: &str = "";
++    pub const PIN: &str = "";
++    pub const UNPIN: &str = "";
++    pub const UNREAD: &str = "";
++    pub const LINK: &str = "";
++    pub const DOWNLOAD: &str = "";
++    pub const OPEN_EXTERNAL: &str = "";
++    pub const SPEAK: &str = "";
++    pub const DELETE: &str = "";
++    pub const ID: &str = "";
++    pub const EMOJI: &str = "";
++    pub const CHEVRON: &str = "";
++    pub const ADD: &str = "";
++    pub const MORE: &str = "";
++    pub const PLUGIN: &str = "";
++    pub const MESSAGE: &str = "";
++    pub const FILE: &str = "";
++    pub const AUDIO: &str = "";
++    pub const FOLDER: &str = "";
++    pub const PEOPLE: &str = "";
++    pub const SETTINGS: &str = "";
++    pub const CHECK: &str = "";
++    pub const CLOSE: &str = "";
++    pub const MAIL: &str = "";
++    pub const SHIELD: &str = "";
++    pub const BACK: &str = "";
++    pub const FORWARD_NAV: &str = "";
++    pub const INBOX: &str = "";
++    pub const HELP: &str = "";
++    pub const GAME: &str = "";
++    pub const PROFILE: &str = "";
++    pub const SEARCH: &str = "";
++    pub const MIC: &str = "";
++    pub const HEADPHONES: &str = "";
++    pub const CHEVRON_DOWN: &str = "";
+     /// Filled star (Discord's Favourites).
+-    pub const STAR: &str = "\u{E735}";
+-    pub const NITRO: &str = "\u{E945}";
+-    pub const SHOP: &str = "\u{E7BF}";
+-    pub const QUESTS: &str = "\u{F1007}";
+-    pub const PLAY: &str = "\u{E768}";
+-    pub const PAUSE: &str = "\u{E769}";
+-    pub const MUTE: &str = "\u{E74F}";
++    pub const STAR: &str = "";
++    pub const NITRO: &str = "";
++    pub const SHOP: &str = "";
++    pub const QUESTS: &str = "";
++    pub const PLAY: &str = "";
++    pub const PAUSE: &str = "";
++    pub const MUTE: &str = "";
+ }
+ 
+ /// `RichText` in the bold family.
 diff --git a/apps/rustcord/src/ui/brand_icons.rs b/apps/rustcord/src/ui/brand_icons.rs
 index 6e75fe0..905cb6d 100644
 --- a/apps/rustcord/src/ui/brand_icons.rs
@@ -1703,7 +2150,7 @@ index e546636..7a75d49 100644
          Key::D if m.shift => Action::Deafen,
          Key::P if plain => Action::Pins,
 diff --git a/apps/rustcord/src/ui/sidebar.rs b/apps/rustcord/src/ui/sidebar.rs
-index 9c54552..910004c 100644
+index 9c54552..6f6773e 100644
 --- a/apps/rustcord/src/ui/sidebar.rs
 +++ b/apps/rustcord/src/ui/sidebar.rs
 @@ -353,7 +353,8 @@ fn server_icon(ui: &mut Ui, t: &Theme, a: IconArgs) -> Response {
@@ -1725,39 +2172,567 @@ index 9c54552..910004c 100644
              if (which == 1 && !ex.can_edit) || (which == 0 && !ex.can_invite) {
                  continue;
              }
-@@ -861,6 +862,7 @@ impl RustCord {
-                 // incoming friend requests + message requests (DM pings get
-                 // their own icons below it).
-                 let home_badge = self.pending_friend_badge() + self.pending_message_request_badge();
-+if false {
-                 let home = server_icon(
-                     ui,
-                     &t,
-@@ -877,6 +879,7 @@ impl RustCord {
-                 if rail_tip(home, &t, crate::i18n::tr("Direct Messages")).clicked() {
-                     clicked = Some(None);
+@@ -795,513 +796,67 @@ impl RustCord {
+ 
+     pub fn guild_bar(&mut self, ui: &mut Ui) {
+         let t = self.theme.clone();
+-        let mut clicked: Option<Option<Id>> = None;
+-        let mut toggle_folder: Option<u64> = None;
+-        let mut open_dm: Option<Id> = None;
+-        let mut add_server = false;
+-        let mut open_discover = false;
+-        let mut read_all = false;
+-        // A server icon right-clicked: Discord's server context menu.
+-        let mut guild_menu_at: Option<(Id, egui::Pos2)> = None;
+-        let mut folder_menu_at: Option<(u64, egui::Pos2)> = None;
+-        let mut dm_menu_at: Option<(Id, egui::Pos2)> = None;
+-        let mut favorites_menu_at: Option<egui::Pos2> = None;
+-        // Dragging a server to move it: each icon's place, for the drop.
+-        let mut drops: Vec<(Rect, RailDrop)> = Vec::new();
+-        // Each folder's rows and what it looks like there (its tile, or the open
+-        // folder's background), for dragging a folder.
+-        let mut spans: Vec<(Rect, Rect, u64)> = Vec::new();
+-        let mut drag_start: Option<RailDrag> = None;
+-        // No tooltips while a server or folder is being dragged.
+-        let dragging = self.rail_drag.is_some();
+-        // BetterFolders: with the column on, an open folder's servers move out
+-        // of the rail into it (`folder_bar`), unless told to keep them here.
+-        let bf_column = self
+-            .rencord
+-            .enabled(rencord::plugins::better_folders::ID)
+-            .is_some_and(|p| rencord::plugins::better_folders::shows_column(&p.settings));
+-        let bf_inline = !bf_column || self.rencord.enabled(rencord::plugins::better_folders::ID).is_some_and(|p| rencord::plugins::better_folders::keeps_icons(&p.settings));
+-
+-        // Layout: folders from settings-proto if RustCord has them, else READY order.
+-        let mut layout: Vec<(Option<u64>, Option<String>, Option<u32>, Vec<Id>)> = self
+-            .store
+-            .folders
+-            .iter()
+-            .map(|f| (f.id, f.name.clone(), f.color, f.guild_ids.iter().copied().filter(|g| self.store.guilds.contains_key(g)).collect::<Vec<Id>>()))
+-            .filter(|l| !l.3.is_empty())
+-            .collect();
+-        let placed: std::collections::HashSet<Id> = layout.iter().flat_map(|l| l.3.iter().copied()).collect();
+-        let loose: Vec<_> = self.store.guild_order.iter().copied().filter(|g| !placed.contains(g)).collect();
+-        // Newly joined servers (not in any folder yet) go on top, like Discord.
+-        let mut rows: Vec<_> = loose.into_iter().map(|g| (None, None, None, vec![g])).collect();
+-        rows.append(&mut layout);
+-
+-        // Like Discord's, the list ends 16 px under the user panel's top edge
+-        // (hidden behind it), so no icon shows beside or below the panel.
+-        let list_h = (ui.available_height() - self.lists_bottom_gap()).max(0.0);
+-        // Icons that carry a mention badge (for Discord's red "NEW" pill when
+-        // one is scrolled out of view).
+-        let mut mention_rects: Vec<Rect> = Vec::new();
+-        // The macOS theme's Dock (or the Dock plugin's), for every row drawn
+-        // below (not while a server or folder is dragged: the drop marks
+-        // follow the layout).
+-        let rail = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), list_h));
+-        let docked = super::ui_theme::current().dock() || self.rencord.enabled(rencord::plugins::ui_plugins::DOCK_ID).is_some();
+-        let dock = super::dock::Dock::update(ui, rail, docked && !dragging);
+-        super::dock::Dock::set_current(ui.ctx(), dock);
+-        // No drag-to-scroll (Discord's rail has none): a drag moves a server or folder.
+-        let scroll = ScrollArea::vertical()
+-            .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+-            .auto_shrink([false, false])
+-            .drag_to_scroll(false)
+-            .max_height(list_h)
+-            .show(ui, |ui| {
+-                ui.spacing_mut().item_spacing.y = 0.0;
+-                // Discord's rail starts flush under the title bar. Home's count is
+-                // incoming friend requests + message requests (DM pings get
+-                // their own icons below it).
+-                let home_badge = self.pending_friend_badge() + self.pending_message_request_badge();
+-                let home = server_icon(
+-                    ui,
+-                    &t,
+-                    IconArgs {
+-                        home: true,
+-                        selected: self.current_guild.is_none() && self.discover.is_none(),
+-                        unread: false,
+-                        mentions: home_badge,
+-                        url: None,
+-                        label: "",
+-                        voice: false,
+-                    },
+-                );
+-                if rail_tip(home, &t, crate::i18n::tr("Direct Messages")).clicked() {
+-                    clicked = Some(None);
+-                }
+-                // DMs with unread mentions, newest first, each with its count.
+-                for id in self.store.dm_list().into_iter().filter(|c| self.store.mentions(*c) > 0) {
+-                    let Some(c) = self.store.channels.get(&id) else { continue };
+-                    let name = self.store.label(c);
+-                    let r = server_icon(
+-                        ui,
+-                        &t,
+-                        IconArgs {
+-                            home: false,
+-                            selected: false,
+-                            unread: false,
+-                            mentions: self.store.mentions(id),
+-                            url: if c.kind == channel_kind::GROUP_DM {
+-                                Some(super::group_dm_icon(ui.ctx(), c, 96))
+-                            } else {
+-                                c.recipients.first().map(|u| u.avatar_or_default(96))
+-                            },
+-                            label: &acronym(&name),
+-                            voice: false,
+-                        },
+-                    );
+-                    let r = rail_tip(r, &t, &name);
+-                    if r.clicked() {
+-                        open_dm = Some(id);
+-                    }
+-                    if r.secondary_clicked() {
+-                        dm_menu_at = Some((id, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+-                    }
+-                }
+-                // Favourites server (your favourited channels), right under Home.
+-                if self.store.has_favorites_server() {
+-                    let favs: Vec<Id> = self.store.favorite_channels().iter().filter(|f| !f.category).map(|f| f.id).collect();
+-                    let fav = server_icon(
+-                        ui,
+-                        &t,
+-                        IconArgs {
+-                            home: false,
+-                            selected: self.current_guild == Some(crate::app::FAVORITES),
+-                            // (Favorites muted: only mentions show.)
+-                            unread: !self.store.favorites.muted && favs.iter().any(|c| self.store.is_unread(*c)),
+-                            mentions: favs.iter().map(|c| self.store.mentions(*c)).sum(),
+-                            url: None,
+-                            label: icon::STAR,
+-                            voice: false,
+-                        },
+-                    );
+-                    let fav = rail_tip(fav, &t, crate::i18n::tr("Favourites"));
+-                    if fav.clicked() {
+-                        clicked = Some(Some(crate::app::FAVORITES));
+-                    }
+-                    if fav.secondary_clicked() {
+-                        favorites_menu_at = fav.interact_pointer_pos();
+-                    }
+-                }
+-                if let Some(g) = self.pending_applications_folder(ui, &t, dock) {
+-                    clicked = Some(Some(g));
++        let open_id = egui::Id::new("lite_servers_open");
++        let mut open = ui.ctx().data(|d| d.get_temp::<bool>(open_id).unwrap_or(false));
++        let mut pick: Option<Option<Id>> = None;
++        let mut servers_rect = Rect::NOTHING;
++        ui.add_space(8.0);
++        for (label, servers) in [("Conversas", false), ("Servidores", true)] {
++            let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
++            let active = if servers { open || self.current_guild.is_some() } else { self.current_guild.is_none() && !open };
++            if active || r.hovered() {
++                ui.painter().rect_filled(rect.shrink2(vec2(4.0, 2.0)), 8.0, if active { t.accent } else { t.bg_hover });
++            }
++            ui.painter().text(rect.center(), Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), if active { Color32::WHITE } else { t.text_normal });
++            if servers {
++                servers_rect = rect;
++                if r.clicked() {
++                    open = !open;
                  }
-+}
-                 // DMs with unread mentions, newest first, each with its count.
-                 for id in self.store.dm_list().into_iter().filter(|c| self.store.mentions(*c) > 0) {
-                     let Some(c) = self.store.channels.get(&id) else { continue };
-@@ -1117,6 +1120,7 @@ impl RustCord {
-                         }
-                     }
-                 }
-+if false {
-                 // Discord's "Add a Server" and "Discover" under the servers.
-                 if rail_tip(rail_button(ui, &t, super::add_server::RAIL_ADD, "rail-add", false), &t, crate::i18n::tr("Add a Server")).clicked() {
-                     add_server = true;
-@@ -1125,6 +1129,7 @@ impl RustCord {
-                 if rail_tip(rail_button(ui, &t, super::add_server::RAIL_DISCOVER, "rail-discover", discovering), &t, crate::i18n::tr("Discover")).clicked() {
-                     open_discover = true;
-                 }
-+}
-                 // Discord's bottom padding: the last icon ends 8 px above the panel.
-                 // The Dock keeps room for the list to grow into, so the last
-                 // rows can still be scrolled to while it's magnified.
-@@ -1515,7 +1520,7 @@ impl RustCord {
+-                if self.rencord.enabled(rencord::plugins::ui_plugins::READ_ALL_ID).is_some() {
+-                    // Rencord's ReadAllNotificationsButton (Vencord's): "Read All"
+-                    // under Home, in the separator's place, always there like Vencord's.
+-                    let (rect, resp) = rail_row(ui, vec2(72.0, 22.0), Sense::click());
+-                    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Mark all servers as read");
+-                    let drawn = dock.map_or(rect, |d| d.icon(rect));
+-                    super::dock::scaled(ui, rect, drawn, |ui| {
+-                        ui.painter().text(rect.center(), Align2::CENTER_CENTER, "Read All", crate::style::medium(12.0), if resp.hovered() { t.header_primary } else { t.text_muted });
+-                    });
+-                    read_all |= resp.clicked();
+-                    ui.add_space(4.0);
+-                } else {
+-                    // Separator: a 32 px hairline, then 9 px to the first server.
+-                    let (rect, _) = ui.allocate_exact_size(vec2(72.0, 9.0), Sense::hover());
+-                    let (y, half) = dock.map_or((rect.top() + 0.5, 16.0), |d| (d.map(rect.top() + 0.5), 16.0 * d.scale(rect.top())));
+-                    ui.painter().hline((rect.center().x - half)..=(rect.center().x + half), y, Stroke::new(1.0_f32, t.border_subtle));
+-                }
+-
+-                // Icons at the size they're drawn (40 px squircles): sharp, like Discord's.
+-                let icon_px = super::cdn_size(40.0 * ui.ctx().pixels_per_point());
+-                let icon_for = |store: &Store, g: Id| {
+-                    store.guilds.get(&g).map(|gs| (gs.guild.icon_url(icon_px), gs.guild.name.clone())).unwrap_or((None, String::new()))
+-                };
+-                let in_voice = self.store.guilds_in_voice();
+-                let mentions_of = self.store.mentions_by_guild();
+-                let guild_mentions = |g: &Id| mentions_of.get(g).copied().unwrap_or(0);
+-                // Where the next row goes. A row out of view isn't drawn (see
+-                // `rail_row_shown`), so its picture, name, unread dot and voice
+-                // mark aren't looked up; its mentions are, for the "NEW" pill.
+-                let tip_counts = self
+-                    .rencord
+-                    .enabled("MemberCount")
+-                    .is_some_and(|e| e.settings.bool("toolTip"));
+-                let next_row = |ui: &Ui| rail_row_shown(ui, Rect::from_min_size(ui.cursor().min, vec2(72.0, 48.0)));
+-                for (folder_id, name, color, ids) in &rows {
+-                    // Like Discord: any saved folder (even with one server) is a folder;
+-                    // loose servers are stored without an id.
+-                    let is_folder = folder_id.is_some();
+-                    if !is_folder {
+-                        for g in ids {
+-                            let shown = next_row(ui);
+-                            let (url, gname) = if shown { icon_for(&self.store, *g) } else { (None, String::new()) };
+-                            let mentions = guild_mentions(g);
+-                            let r = server_icon(
+-                                ui,
+-                                &t,
+-                                IconArgs {
+-                                    home: false,
+-                                    selected: self.current_guild == Some(*g),
+-                                    unread: shown && self.store.guild_unread(*g),
+-                                    mentions,
+-                                    url,
+-                                    label: &acronym(&gname),
+-                                    voice: shown && in_voice.contains(g),
+-                                },
+-                            );
+-                            if mentions > 0 {
+-                                mention_rects.push(r.rect);
++            } else if r.clicked() {
++                open = false;
++                pick = Some(None);
++            }
++        }
++        if open {
++            let mut guilds: Vec<(Id, String)> = self.store.guilds.iter().map(|(id, g)| (*id, g.guild.name.clone())).collect();
++            guilds.sort_by_key(|(_, n)| n.to_lowercase());
++            let current = self.current_guild;
++            let area = egui::Area::new(egui::Id::new("lite_servers_list"))
++                .order(egui::Order::Foreground)
++                .fixed_pos(servers_rect.right_top() + vec2(6.0, 0.0))
++                .show(ui.ctx(), |ui| {
++                    egui::Frame::popup(ui.style()).show(ui, |ui| {
++                        ui.set_width(220.0);
++                        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
++                            if guilds.is_empty() {
++                                ui.label("Nenhum servidor");
+                             }
+-                            // A server you only preview isn't in your saved list
+-                            // (Discord's isn't draggable): it can't be moved, and
+-                            // nothing dropped on it would save it there.
+-                            let r = if self.store.lurking.contains(g) {
+-                                r
+-                            } else {
+-                                let r = r.interact(Sense::drag());
+-                                drops.push((r.rect, RailDrop::Server(*g)));
+-                                if drag_began(ui, &r) {
+-                                    drag_start = Some(RailDrag::Server(*g));
++                            for (id, name) in &guilds {
++                                if ui.selectable_label(current == Some(*id), name).clicked() {
++                                    pick = Some(Some(*id));
+                                 }
+-                                r
+-                            };
+-                            let rows = if r.hovered() { voice_tip_rows(&self.store, *g) } else { Vec::new() };
+-                            let counts = if r.hovered() && tip_counts { guild_counts_for_tip(&self.store, *g) } else { None };
+-                            let r = if dragging { r } else { rail_tip_rows(r, &t, &gname, &rows, counts) };
+-                            if r.clicked() {
+-                                clicked = Some(Some(*g));
+                             }
+-                            if r.secondary_clicked() {
+-                                guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+-                            }
+-                        }
+-                        continue;
+-                    }
+-                    let fid = folder_id.unwrap_or_default();
+-                    let fcolor = color
+-                        .map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
+-                        .unwrap_or(t.accent);
+-                    let fname = name.clone().unwrap_or_else(|| crate::i18n::tr("Server Folder").into());
+-                    let expanded = self.expanded_folders.contains(&fid);
+-                    if expanded {
+-                        let top = ui.cursor().top();
+-                        let (rect, r) = rail_row(ui, vec2(72.0, 48.0), Sense::click_and_drag());
+-                        let header = Rect::from_min_size(pos2(rect.center().x - 20.0, rect.top()), vec2(40.0, 40.0));
+-                        let drawn = dock.map_or(header, |d| d.icon(header));
+-                        super::press::target(r.id, drawn);
+-                        let bg_idx = ui.painter().add(egui::Shape::Noop);
+-                        super::dock::scaled(ui, header, drawn, |ui| {
+-                            ui.painter().text(header.center(), Align2::CENTER_CENTER, icon::FOLDER, icon_font(22.0), fcolor);
+                         });
+-                        if let Some(first) = ids.first() {
+-                            drops.push((r.rect, RailDrop::FolderHeader(fid, *first)));
+-                        }
+-                        if drag_began(ui, &r) {
+-                            drag_start = Some(RailDrag::Folder(fid));
+-                        }
+-                        let r = if dragging { r } else { rail_tip(r, &t, &fname) };
+-                        if r.clicked() {
+-                            toggle_folder = Some(fid);
+-                        }
+-                        if r.secondary_clicked() {
+-                            folder_menu_at = Some((fid, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+-                        }
+-                        // Drawn in the BetterFolders column instead, when it's on.
+-                        for g in ids.iter().filter(|_| bf_inline) {
+-                            let shown = next_row(ui);
+-                            let (url, gname) = if shown { icon_for(&self.store, *g) } else { (None, String::new()) };
+-                            let mentions = guild_mentions(g);
+-                            let r = server_icon(
+-                                ui,
+-                                &t,
+-                                IconArgs {
+-                                    home: false,
+-                                    selected: self.current_guild == Some(*g),
+-                                    unread: shown && self.store.guild_unread(*g),
+-                                    mentions,
+-                                    url,
+-                                    label: &acronym(&gname),
+-                                    voice: shown && in_voice.contains(g),
+-                                },
+-                            );
+-                            if mentions > 0 {
+-                                mention_rects.push(r.rect);
+-                            }
+-                            let r = r.interact(Sense::drag());
+-                            drops.push((r.rect, RailDrop::Server(*g)));
+-                            if drag_began(ui, &r) {
+-                                drag_start = Some(RailDrag::Server(*g));
+-                            }
+-                            let rows = if r.hovered() { voice_tip_rows(&self.store, *g) } else { Vec::new() };
+-                            let counts = if r.hovered() && tip_counts { guild_counts_for_tip(&self.store, *g) } else { None };
+-                            let r = if dragging { r } else { rail_tip_rows(r, &t, &gname, &rows, counts) };
+-                            if r.clicked() {
+-                                clicked = Some(Some(*g));
+-                            }
+-                            if r.secondary_clicked() {
+-                                guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+-                            }
+-                        }
+-                        let bottom = ui.cursor().top();
+-                        // Icons are flush with each row's top, 8 px gap below.
+-                        let mut bg = Rect::from_min_max(pos2(rect.center().x - 24.0, top - 4.0), pos2(rect.center().x + 24.0, bottom - 4.0));
+-                        if let Some(d) = dock {
+-                            // As wide as the biggest icon in it, from where its
+-                            // first row is drawn to where its last one ends.
+-                            let widest = d.scale(d.nearest(bg.y_range()));
+-                            bg = Rect::from_min_max(pos2(rect.center().x - 4.0 - 20.0 * widest, d.map(bg.top())), pos2(rect.center().x + 4.0 + 20.0 * widest, d.map(bg.bottom())));
+-                        }
+-                        ui.painter().set(bg_idx, egui::Shape::rect_filled(bg, 16.0, fcolor.gamma_multiply(0.18)));
+-                        spans.push((Rect::from_x_y_ranges(rect.x_range(), top..=bottom), bg, fid));
+-                    } else {
+-                        let shown = next_row(ui);
+-                        let unread = shown && ids.iter().any(|g| self.store.guild_unread(*g));
+-                        let mentions: u32 = ids.iter().map(guild_mentions).sum();
+-                        let icons: Vec<_> = if shown { ids.iter().map(|g| icon_for(&self.store, *g)).collect() } else { Vec::new() };
+-                        let r = folder_tile(ui, &t, fcolor, &icons, unread, mentions);
+-                        if mentions > 0 {
+-                            mention_rects.push(r.rect);
+-                        }
+-                        drops.push((r.rect, RailDrop::Folder(fid)));
+-                        spans.push((r.rect, Rect::from_min_size(pos2(r.rect.center().x - 20.0, r.rect.top()), vec2(40.0, 40.0)), fid));
+-                        if drag_began(ui, &r) {
+-                            drag_start = Some(RailDrag::Folder(fid));
+-                        }
+-                        let r = if dragging { r } else { rail_tip(r, &t, &fname) };
+-                        if r.clicked() {
+-                            toggle_folder = Some(fid);
+-                        }
+-                        if r.secondary_clicked() {
+-                            folder_menu_at = Some((fid, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+-                        }
+-                    }
+-                }
+-                // Discord's "Add a Server" and "Discover" under the servers.
+-                if rail_tip(rail_button(ui, &t, super::add_server::RAIL_ADD, "rail-add", false), &t, crate::i18n::tr("Add a Server")).clicked() {
+-                    add_server = true;
+-                }
+-                let discovering = self.discover.is_some();
+-                if rail_tip(rail_button(ui, &t, super::add_server::RAIL_DISCOVER, "rail-discover", discovering), &t, crate::i18n::tr("Discover")).clicked() {
+-                    open_discover = true;
+-                }
+-                // Discord's bottom padding: the last icon ends 8 px above the panel.
+-                // The Dock keeps room for the list to grow into, so the last
+-                // rows can still be scrolled to while it's magnified.
+-                ui.add_space(24.0 + if docked { super::dock::GROWTH } else { 0.0 });
+-            });
+-        // Discord's "NEW" pill (2026-11-22): a server with mentions out of view
+-        // shows a red 56 x 24 pill (12 px corners, 1 px border-subtle, "NEW"
+-        // 12 px semibold) 8 px in, 8 px under the list's top or 24 px above its
+-        // bottom; a click scrolls that server into view.
+-        let view = scroll.inner_rect;
+-        let visible_bottom = view.bottom() - 16.0;
+-        let below = mention_rects.iter().filter(|r| r.top() > visible_bottom - 8.0).map(|r| r.top()).reduce(f32::min);
+-        let above = mention_rects.iter().filter(|r| r.bottom() < view.top() + 8.0).map(|r| r.top()).reduce(f32::max);
+-        let mut jump: Option<f32> = None;
+-        for (target, top) in [(above, true), (below, false)] {
+-            let Some(y) = target else { continue };
+-            let pill = if top {
+-                Rect::from_min_size(pos2(view.left() + 8.0, view.top() + 8.0), vec2(56.0, 24.0))
+-            } else {
+-                Rect::from_min_size(pos2(view.left() + 8.0, view.bottom() - 24.0 - 24.0), vec2(56.0, 24.0))
+-            };
+-            let resp = ui.interact(pill, egui::Id::new(("rail_new_pill", top)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+-            let p = ui.painter();
+-            p.add(egui::Shape::rect_filled(pill.translate(vec2(0.0, 4.0)).expand(2.0), 14.0, Color32::from_black_alpha(26)));
+-            p.rect(pill, 12.0, Color32::from_rgb(210, 45, 57), Stroke::new(1.0_f32, t.border_subtle));
+-            p.text(pill.center(), Align2::CENTER_CENTER, "NEW", bold_font(12.0), Color32::WHITE);
+-            if resp.clicked() {
+-                // Bring the icon to the middle of the list.
+-                jump = Some(y - view.center().y + 20.0);
++                    });
++                });
++            let outside = ui.ctx().input(|i| i.pointer.any_pressed()) && !area.response.contains_pointer() && !ui.rect_contains_pointer(servers_rect);
++            if outside {
++                open = false;
+             }
+         }
+-        if let Some(d) = drag_start.filter(|_| self.rail_drag.is_none()) {
+-            self.rail_drag = Some(d);
+-        }
+-        if let Some(dy) = self.rail_drag_ui(ui, &drops, &spans, view, &t) {
+-            jump = Some(jump.unwrap_or(0.0) + dy);
+-        }
+-        if let Some(dy) = jump {
+-            let mut state = scroll.state;
+-            state.offset.y = (state.offset.y + dy).clamp(0.0, (scroll.content_size.y - view.height()).max(0.0));
+-            state.store(ui.ctx(), scroll.id);
+-        }
+-        if let Some(f) = toggle_folder {
+-            self.toggle_folder_state(f);
+-        }
+-        if let Some(g) = clicked {
++        ui.ctx().data_mut(|d| d.insert_temp(open_id, open && pick.is_none()));
++        if let Some(g) = pick {
++            self.discover = None;
+             self.pick_guild(g);
+         }
+-        if let Some((g, at)) = guild_menu_at {
+-            self.open_guild_menu(g, at);
+-        }
+-        if let Some((f, at)) = folder_menu_at {
+-            self.open_folder_menu(f, at);
+-        }
+-        if let Some(at) = favorites_menu_at {
+-            self.open_favorites_menu(crate::ui::favorites::FavMenu::Header, at);
+-        }
+-        if let Some((dm, at)) = dm_menu_at {
+-            self.open_dm_menu(dm, at);
+-        }
+-        if let Some(dm) = open_dm {
+-            self.select_guild(None);
+-            self.select_channel(Some(dm));
+-        }
+-        if add_server {
+-            self.open_add_server();
+-        }
+-        if open_discover {
+-            self.open_discover();
+-        }
+-        if read_all {
+-            let guilds = self.store.guilds_to_read();
+-            self.mark_guilds_read(&guilds);
+-        }
+     }
+ 
+     /// Vencord's BetterFolders column: the servers of every open folder, in a
+     /// list of their own beside the server list. Each open folder keeps a tile
+     /// above its servers unless the setting says otherwise.
+     pub fn folder_bar(&mut self, ui: &mut Ui) {
+-        let t = self.theme.clone();
+-        let mut clicked: Option<Option<Id>> = None;
+-        let mut toggle_folder: Option<u64> = None;
+-        let mut guild_menu_at: Option<(Id, egui::Pos2)> = None;
+-
+-        // The open folders, in the order the server list shows them.
+-        let folders: Vec<(u64, String, Option<u32>, Vec<Id>)> = self
+-            .store
+-            .folders
+-            .iter()
+-            .filter(|f| f.id.is_some_and(|id| self.expanded_folders.contains(&id)))
+-            .map(|f| {
+-                (
+-                    f.id.unwrap_or_default(),
+-                    f.name.clone().unwrap_or_else(|| crate::i18n::tr("Server Folder").into()),
+-                    f.color,
+-                    f.guild_ids.iter().copied().filter(|g| self.store.guilds.contains_key(g)).collect::<Vec<Id>>(),
+-                )
+-            })
+-            .filter(|f| !f.3.is_empty())
+-            .collect();
+-        let tiles = self
+-            .rencord
+-            .enabled(rencord::plugins::better_folders::ID)
+-            .is_some_and(|p| rencord::plugins::better_folders::folder_icon_for(&p.settings, folders.len()));
+-
+-        let list_h = (ui.available_height() - self.lists_bottom_gap()).max(0.0);
+-        let in_voice = self.store.guilds_in_voice();
+-        let tip_counts = self.rencord.enabled("MemberCount").is_some_and(|e| e.settings.bool("toolTip"));
+-        let icon_px = super::cdn_size(40.0 * ui.ctx().pixels_per_point());
+-
+-        ScrollArea::vertical()
+-            .id_salt("better_folders_scroll")
+-            .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
+-            .auto_shrink([false, false])
+-            .drag_to_scroll(false)
+-            .max_height(list_h)
+-            .show(ui, |ui| {
+-                ui.spacing_mut().item_spacing.y = 0.0;
+-                for (fid, fname, color, ids) in &folders {
+-                    let fcolor = color
+-                        .map(|c| Color32::from_rgb((c >> 16) as u8, (c >> 8) as u8, c as u8))
+-                        .unwrap_or(t.accent);
+-                    if tiles {
+-                        // The folder's own tile, over its servers.
+-                        let (rect, r) = ui.allocate_exact_size(vec2(72.0, 48.0), Sense::click());
+-                        let tile = Rect::from_min_size(pos2(rect.center().x - 20.0, rect.top()), vec2(40.0, 40.0));
+-                        super::fill_squircle(ui.painter(), tile, fcolor.gamma_multiply(0.18));
+-                        ui.painter().text(tile.center(), Align2::CENTER_CENTER, icon::FOLDER, icon_font(22.0), fcolor);
+-                        let r = r.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(fname.clone());
+-                        if r.clicked() {
+-                            toggle_folder = Some(*fid);
+-                        }
+-                    }
+-                    for g in ids {
+-                        let (url, gname) = self
+-                            .store
+-                            .guilds
+-                            .get(g)
+-                            .map(|gs| (gs.guild.icon_url(icon_px), gs.guild.name.clone()))
+-                            .unwrap_or((None, String::new()));
+-                        let mentions = self.store.guild_mentions(*g);
+-                        let r = server_icon(
+-                            ui,
+-                            &t,
+-                            IconArgs {
+-                                home: false,
+-                                selected: self.current_guild == Some(*g),
+-                                unread: self.store.guild_unread(*g),
+-                                mentions,
+-                                url,
+-                                label: &acronym(&gname),
+-                                voice: in_voice.contains(g),
+-                            },
+-                        );
+-                        let rows = if r.hovered() { voice_tip_rows(&self.store, *g) } else { Vec::new() };
+-                        let counts = if r.hovered() && tip_counts { guild_counts_for_tip(&self.store, *g) } else { None };
+-                        let r = rail_tip_rows(r, &t, &gname, &rows, counts);
+-                        if r.clicked() {
+-                            clicked = Some(Some(*g));
+-                        }
+-                        if r.secondary_clicked() {
+-                            guild_menu_at = Some((*g, r.interact_pointer_pos().unwrap_or(r.rect.right_top())));
+-                        }
+-                    }
+-                }
+-            });
+-
+-        if let Some(f) = toggle_folder {
+-            self.toggle_folder_state(f);
+-        }
+-        if let Some(g) = clicked {
+-            self.pick_guild(g);
+-        }
+-        if let Some((g, at)) = guild_menu_at {
+-            self.open_guild_menu(g, at);
+-        }
++        let _ = ui;
+     }
+ 
+     /// Opening or closing a folder: after an open, Vencord's `closeOthers` runs,
+@@ -1515,7 +1070,7 @@ impl RustCord {
          let badge_traits = real_guild.and_then(|g| self.store.guilds.get(&g)).map(|g| super::guild_badge::Traits::of(&g.guild));
          let guild_badge = badge_traits.and_then(|b| b.badge());
          let header = TopBottomPanel::top("sidebar_header")
@@ -1766,7 +2741,7 @@ index 9c54552..910004c 100644
              .show_separator_line(false)
              .frame(Frame::none().fill(if banner.is_some() { Color32::TRANSPARENT } else { t.page(t.bg_secondary) }).inner_margin(Margin::symmetric(8.0, 0.0)))
              .show_inside(ui, |ui| {
-@@ -1547,6 +1552,7 @@ impl RustCord {
+@@ -1547,6 +1102,7 @@ impl RustCord {
                          let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(32.0)), Sense::hover());
                          ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Discover"), bold_font(20.0), t.header_primary);
                      } else if home {
@@ -1774,7 +2749,7 @@ index 9c54552..910004c 100644
                          // Discord's grey button, label centred in 14 px medium.
                          let (r, b) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(32.0)), Sense::click());
                          let b = b.on_hover_cursor(egui::CursorIcon::PointingHand);
-@@ -1554,10 +1560,11 @@ impl RustCord {
+@@ -1554,10 +1110,11 @@ impl RustCord {
                          ui.painter().rect(r, 8.0, fill, Stroke::new(1.0_f32, crate::style::rgba(153, 153, 153, 10)));
                          ui.painter().text(r.center(), Align2::CENTER_CENTER, crate::i18n::tr("Find or start a conversation"), crate::style::medium(14.0), t.header_primary);
                          open_switcher = b.clicked();
@@ -1787,7 +2762,7 @@ index 9c54552..910004c 100644
                          let invite_w = if can_invite { 40.0 } else { 0.0 };
                          // Discord: 16 px semibold, the chevron 2 px after it; over a
                          // banner white with a soft drop shadow. A server badge
-@@ -2418,38 +2425,17 @@ impl RustCord {
+@@ -2418,38 +1975,17 @@ impl RustCord {
      fn home_list(&mut self, ui: &mut Ui, t: &Theme) -> bool {
          // Discord's rows sit exactly 40 (pages) / 44 (DMs) px apart.
          ui.spacing_mut().item_spacing.y = 0.0;
@@ -1830,7 +2805,7 @@ index 9c54552..910004c 100644
              let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), super::dense(40.0)), Sense::click());
              let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
              let inner = rect.shrink2(vec2(8.0, 1.0));
-@@ -2479,18 +2465,8 @@ impl RustCord {
+@@ -2479,18 +2015,8 @@ impl RustCord {
              None => {}
          }
  
@@ -1851,7 +2826,7 @@ index 9c54552..910004c 100644
  
          let mut select = None;
          // Pinned DMs first (Discord: its own group, newest message first like the rest).
-@@ -2519,7 +2495,7 @@ impl RustCord {
+@@ -2519,7 +2045,7 @@ impl RustCord {
              // Sub line: game / custom status, or member count for groups.
              let sub: Option<super::SubLine> = match recipient {
                  Some(u) => self.store.presences.get(&u.id).and_then(super::SubLine::of),
@@ -1860,7 +2835,7 @@ index 9c54552..910004c 100644
              };
              let tag = recipient.and_then(|u| u.server_tag());
  
-@@ -2807,7 +2783,6 @@ impl RustCord {
+@@ -2807,7 +2333,6 @@ impl RustCord {
          }
          if is_group {
              if can_invite {
@@ -1868,7 +2843,7 @@ index 9c54552..910004c 100644
              }
              rows.push(row(Some(icon::EDIT), "Edit Group", false, true, 14));
              rows.push(Row::Sep);
-@@ -2960,12 +2935,13 @@ impl RustCord {
+@@ -2960,12 +2485,13 @@ impl RustCord {
          // Discord's geometry: 12 px in from the border on both sides; the
          // buttons are 32 + 1 + 16, 8, 32 + 1 + 16, 8, 32 wide (and Rencord's
          // GameActivityToggle adds 32 and 8 more before Settings).
@@ -1885,7 +2860,7 @@ index 9c54552..910004c 100644
          if let Some(me) = &me {
              super::paint_nameplate(ui, row, 8.0, me, super::Plate::Account, resp.hovered(), false, None);
          }
-@@ -3019,6 +2995,7 @@ impl RustCord {
+@@ -3019,6 +2545,7 @@ impl RustCord {
              open_menu = Some(area.left_top());
          }
  
@@ -1893,7 +2868,7 @@ index 9c54552..910004c 100644
          // Mic and headphones, each a split button like Discord's: the icon
          // toggles, the chevron opens "Input Options" / "Output Options".
          use super::voice_menu::{chevron, left_half, muted_fill, right_half, VoiceMenuKind, MUTED_RED};
-@@ -3028,7 +3005,7 @@ impl RustCord {
+@@ -3028,7 +2555,7 @@ impl RustCord {
          let icon_c = |hovered: bool| if plated { if t.light { Color32::from_black_alpha(230) } else { crate::style::rgba(255, 255, 255, 230) } } else if hovered { t.header_primary } else { t.interactive_normal };
          let fill = |on: bool, hovered: bool| match (plated, on) {
              (true, true) => Color32::from_black_alpha(if hovered { 84 } else { 56 }),
@@ -1902,7 +2877,7 @@ index 9c54552..910004c 100644
              (false, true) => muted_fill(hovered),
              (false, false) if hovered => t.bg_hover,
              _ => Color32::TRANSPARENT,
-@@ -3087,12 +3064,7 @@ impl RustCord {
+@@ -3087,12 +2614,7 @@ impl RustCord {
                  toggle_game = true;
              }
          }
@@ -1916,6 +2891,19 @@ index 9c54552..910004c 100644
          if let Some((kind, anchor)) = menu_toggle {
              self.toggle_voice_menu(kind, anchor);
          }
+diff --git a/apps/rustcord/src/ui/soundboard.rs b/apps/rustcord/src/ui/soundboard.rs
+index 635fa8d..01d33a7 100644
+--- a/apps/rustcord/src/ui/soundboard.rs
++++ b/apps/rustcord/src/ui/soundboard.rs
+@@ -14,7 +14,7 @@ use std::collections::HashMap;
+ use std::time::{Duration, Instant};
+ 
+ /// Segoe Fluent "Audio" (a speaker with waves): the soundboard button.
+-pub const SOUNDBOARD: &str = "\u{E995}";
++pub const SOUNDBOARD: &str = "";
+ /// Temp data: the voice panel's soundboard button, as last drawn.
+ pub const BUTTON_RECT: &str = "voice_panel_soundboard_rect";
+ const PICKER_W: f32 = 500.0;
 diff --git a/apps/rustcord/src/ui/super_reactions.rs b/apps/rustcord/src/ui/super_reactions.rs
 index 7ae1430..c5c7e81 100644
 --- a/apps/rustcord/src/ui/super_reactions.rs
@@ -1980,10 +2968,60 @@ index 54d5d34..4744efd 100644
      }
  }
  
+diff --git a/apps/rustcord/src/ui/voice_menu.rs b/apps/rustcord/src/ui/voice_menu.rs
+index 979e000..2f69711 100644
+--- a/apps/rustcord/src/ui/voice_menu.rs
++++ b/apps/rustcord/src/ui/voice_menu.rs
+@@ -21,7 +21,7 @@ const SUB_W: f32 = 188.0;
+ const PAD: f32 = 8.0;
+ /// Discord's red for muted / deafened controls.
+ pub const MUTED_RED: Color32 = Color32::from_rgb(218, 62, 68);
+-pub const CHEVRON_UP: &str = "\u{E70E}";
++pub const CHEVRON_UP: &str = "";
+ const ADD_PERSON: &str = "\u{E8FA}";
+ 
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+diff --git a/apps/rustcord/src/video_player.rs b/apps/rustcord/src/video_player.rs
+index 70ba1ec..46aea2f 100644
+--- a/apps/rustcord/src/video_player.rs
++++ b/apps/rustcord/src/video_player.rs
+@@ -777,11 +777,7 @@ fn play_once(_: &str, _: &Arc<Mutex<Shared>>, _: &Arc<Ctl>, _: &egui::Context) -
+ 
+ /// Is this attachment a video Discord would play inline?
+ pub fn is_video(filename: &str, content_type: Option<&str>) -> bool {
+-    if content_type.is_some_and(|c| c.starts_with("video/")) {
+-        return true;
+-    }
+-    let f = filename.to_ascii_lowercase();
+-    [".mp4", ".mov", ".webm", ".m4v"].iter().any(|e| f.ends_with(e))
++    return false;
+ }
+ 
+ /// "1:05" / "1:02:03".
 diff --git a/apps/rustcord/src/voice_call.rs b/apps/rustcord/src/voice_call.rs
-index 30cefa8..7d43f3c 100644
+index 30cefa8..4e0159d 100644
 --- a/apps/rustcord/src/voice_call.rs
 +++ b/apps/rustcord/src/voice_call.rs
+@@ -29,15 +29,15 @@ pub const CALL_TIMER_LINE: f32 = 16.0;
+ const VOICE_YELLOW: Color32 = Color32::from_rgb(0xf0, 0xb2, 0x32);
+ const VOICE_RED: Color32 = Color32::from_rgb(0xf2, 0x3f, 0x43);
+ /// Segoe Fluent Icons used by the voice UI.
+-pub const SIGNAL: &str = "\u{EC3B}";
+-pub const HANG_UP: &str = "\u{E778}";
+-pub const WAVEFORM: &str = "\u{F61F}";
++pub const SIGNAL: &str = "";
++pub const HANG_UP: &str = "";
++pub const WAVEFORM: &str = "";
+ /// Where the Noise Suppression popout keeps whether it's open.
+ const NOISE_POPOUT: &str = "noise_suppression_popout";
+ /// Discord's Noise Suppression popout text, without its Krisp.
+ const NOISE_TEXT: &str =
+     "Enable noise suppression! Make some noise—like clapping your hands—while speaking. Your friends will hear nothing but your beautiful voice.";
+-pub const LOCK: &str = "\u{E72E}";
++pub const LOCK: &str = "";
+ 
+ /// Joining: how long Discord gets to give you a working call.
+ const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
 @@ -529,7 +529,7 @@ impl VoiceUi {
      /// Hand the preferences to running and future calls (cheap; fine while dragging).
      pub fn apply(&self) {
@@ -2062,3 +3100,73 @@ index 8c693ca..1f8438f 100644
  
  /// "Video Hardware Acceleration": H.264 encoded and decoded on the GPU. Off, video runs on
  /// the CPU instead: a watched 1080p stream then takes about 80 MB less memory (the GPU
+diff --git a/crates/voice/src/video_decode_windows.rs b/crates/voice/src/video_decode_windows.rs
+index ce4da97..673bdba 100644
+--- a/crates/voice/src/video_decode_windows.rs
++++ b/crates/voice/src/video_decode_windows.rs
+@@ -119,64 +119,7 @@ impl Decoder {
+     /// A decoder on this thread. `hardware` tries DXVA first; without it (or when the GPU
+     /// path cannot be set up) the transform decodes in software.
+     pub fn new(hardware: bool) -> Result<Self, &'static str> {
+-        let runtime = Runtime::open()?;
+-        // SAFETY: Plain COM calls on the thread that initialized the runtime; every
+-        // out-pointer refers to an initialized local.
+-        unsafe {
+-            let transform: IMFTransform =
+-                CoCreateInstance(&CLSID_MSH264DecoderMFT, None, CLSCTX_INPROC_SERVER)
+-                    .map_err(|_| UNAVAILABLE)?;
+-            let attributes = transform.GetAttributes().map_err(|_| UNAVAILABLE)?;
+-            // One picture out per access unit, no reordering delay (MF_LOW_LATENCY is the
+-            // same GUID as CODECAPI_AVLowLatencyMode).
+-            let _ = attributes.SetUINT32(&MF_LOW_LATENCY, 1);
+-            if let Ok(codec) = transform.cast::<ICodecAPI>() {
+-                let _ = codec.SetValue(&CODECAPI_AVLowLatencyMode, &VARIANT::from(true));
+-                let threads = std::thread::available_parallelism()
+-                    .map_or(4, |count| count.get())
+-                    .clamp(2, 16) as u32;
+-                let _ = codec.SetValue(&CODECAPI_AVDecNumWorkerThreads, &VARIANT::from(threads));
+-            }
+-            let gpu = if hardware {
+-                enable_dxva(&transform, &attributes)
+-            } else {
+-                None
+-            };
+-            let input = MFCreateMediaType().map_err(|_| UNAVAILABLE)?;
+-            input
+-                .SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
+-                .map_err(|_| UNAVAILABLE)?;
+-            input
+-                .SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_H264)
+-                .map_err(|_| UNAVAILABLE)?;
+-            input
+-                .SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)
+-                .map_err(|_| UNAVAILABLE)?;
+-            transform
+-                .SetInputType(0, &input, 0)
+-                .map_err(|_| UNAVAILABLE)?;
+-            let mut decoder = Self {
+-                transform,
+-                staging: None,
+-                gpu,
+-                own: None,
+-                format: None,
+-                provides_samples: false,
+-                time: 0,
+-                hardware_output: false,
+-                _runtime: runtime,
+-            };
+-            decoder.negotiate().map_err(|_| UNAVAILABLE)?;
+-            decoder
+-                .transform
+-                .ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)
+-                .map_err(|_| UNAVAILABLE)?;
+-            decoder
+-                .transform
+-                .ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)
+-                .map_err(|_| UNAVAILABLE)?;
+-            Ok(decoder)
+-        }
++        return Err("vídeo desativado");
+     }
+ 
+     /// Whether DXVA is set up (pictures may still come from software if the GPU rejects
